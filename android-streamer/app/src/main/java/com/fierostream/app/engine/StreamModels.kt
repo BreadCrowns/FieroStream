@@ -114,7 +114,7 @@ data class AppStreamState(
     val layout: LayoutPreset = LayoutPreset.PIP_1,
     val slots: SlotAssignment = SlotAssignment(),
     val transforms: Map<CameraSourceId, CameraTransform> = mapOf(
-        CameraSourceId.PHONE to CameraTransform(),
+        CameraSourceId.PHONE to CameraTransform(rotationDeg = 90),
         CameraSourceId.USB_1 to CameraTransform(),
         CameraSourceId.USB_2 to CameraTransform()
     ),

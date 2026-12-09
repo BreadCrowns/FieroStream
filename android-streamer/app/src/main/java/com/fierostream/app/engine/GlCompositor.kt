@@ -263,15 +263,24 @@ class GlCompositor(
         Matrix.translateM(mvp, 0, tx, ty, 0f)
         Matrix.scaleM(mvp, 0, sx, sy, 1f)
 
-        if (transform != null) {
+        val finalTexMat = FloatArray(16)
+        if (transform != null && (transform.rotationDeg != 0 || transform.flipH || transform.flipV)) {
+            val uvOp = FloatArray(16)
+            Matrix.setIdentityM(uvOp, 0)
+            Matrix.translateM(uvOp, 0, 0.5f, 0.5f, 0f)
             if (transform.rotationDeg != 0) {
-                Matrix.rotateM(mvp, 0, transform.rotationDeg.toFloat(), 0f, 0f, 1f)
+                // Positive rotationDeg rotates displayed image CCW (so 90 fixes 90deg CW)
+                Matrix.rotateM(uvOp, 0, -transform.rotationDeg.toFloat(), 0f, 0f, 1f)
             }
             val fx = if (transform.flipH) -1f else 1f
             val fy = if (transform.flipV) -1f else 1f
             if (fx != 1f || fy != 1f) {
-                Matrix.scaleM(mvp, 0, fx, fy, 1f)
+                Matrix.scaleM(uvOp, 0, fx, fy, 1f)
             }
+            Matrix.translateM(uvOp, 0, -0.5f, -0.5f, 0f)
+            Matrix.multiplyMM(finalTexMat, 0, texMatrices[texSlot], 0, uvOp, 0)
+        } else {
+            System.arraycopy(texMatrices[texSlot], 0, finalTexMat, 0, 16)
         }
 
         GLES20.glActiveTexture(GLES20.GL_TEXTURE0)
@@ -279,7 +288,7 @@ class GlCompositor(
         GLES20.glUniform1i(uTextureLoc, 0)
         GLES20.glUniform1f(uAlphaLoc, alpha)
         GLES20.glUniformMatrix4fv(uMvpMatrixLoc, 1, false, mvp, 0)
-        GLES20.glUniformMatrix4fv(uTexMatrixLoc, 1, false, texMatrices[texSlot], 0)
+        GLES20.glUniformMatrix4fv(uTexMatrixLoc, 1, false, finalTexMat, 0)
 
         quadVertices.position(0)
         GLES20.glEnableVertexAttribArray(aPositionLoc)

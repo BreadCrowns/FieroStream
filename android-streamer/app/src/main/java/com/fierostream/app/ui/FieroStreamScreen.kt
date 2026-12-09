@@ -29,6 +29,7 @@ fun FieroStreamScreen(
     onSurfaceAvailable: (Surface?) -> Unit,
     onLayoutSelected: (LayoutPreset) -> Unit,
     onTogglePhoneLens: () -> Unit,
+    onRotatePhoneCam: () -> Unit = {},
     onRadioSourceSelected: (RadioInputSource) -> Unit,
     onToggleStream: () -> Unit,
     onToggleRecord: () -> Unit,
@@ -173,8 +174,14 @@ fun FieroStreamScreen(
                 }
             }
 
-            OutlinedButton(onClick = onTogglePhoneLens, modifier = Modifier.fillMaxWidth()) {
-                Text("Phone Cam: ${state.stats.phoneLens.name} (Tap to Flip)")
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                OutlinedButton(onClick = onTogglePhoneLens, modifier = Modifier.weight(1f)) {
+                    Text("Cam: ${state.stats.phoneLens.name}", fontSize = 11.sp)
+                }
+                OutlinedButton(onClick = onRotatePhoneCam, modifier = Modifier.weight(1f)) {
+                    val deg = state.transforms[CameraSourceId.PHONE]?.rotationDeg ?: 0
+                    Text("Rot: ${deg}°", fontSize = 11.sp)
+                }
             }
 
             Text("Walkie Radio Audio", color = Color(0xFF8B949E), fontSize = 12.sp)

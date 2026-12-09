@@ -137,6 +137,8 @@ class MainActivity : ComponentActivity() {
         }.toTypedArray()
 
         permissionLauncher.launch(perms)
+        // Re-bind if FieroStreamService is already running in the background
+        bindService(Intent(this, FieroStreamService::class.java), serviceConnection, 0)
 
         setContent {
             MaterialTheme(colorScheme = darkColorScheme()) {
@@ -157,6 +159,14 @@ class MainActivity : ComponentActivity() {
                     },
                     onLayoutSelected = { svc?.setLayout(it) },
                     onTogglePhoneLens = { svc?.togglePhoneLens() },
+                    onRotatePhoneCam = {
+                        val cur = state.transforms[com.fierostream.app.engine.CameraSourceId.PHONE]
+                            ?: com.fierostream.app.engine.CameraTransform()
+                        svc?.setCameraTransform(
+                            com.fierostream.app.engine.CameraSourceId.PHONE,
+                            cur.copy(rotationDeg = (cur.rotationDeg + 90) % 360)
+                        )
+                    },
                     onRadioSourceSelected = { src ->
                         svc?.updateAudioConfig(state.audio.copy(radioSource = src))
                     },
