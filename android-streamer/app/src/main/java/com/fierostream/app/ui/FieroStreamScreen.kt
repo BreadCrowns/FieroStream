@@ -28,6 +28,7 @@ fun FieroStreamScreen(
     onTestLogServer: () -> Unit = {},
     onSurfaceAvailable: (Surface?) -> Unit,
     onLayoutSelected: (LayoutPreset) -> Unit,
+    onToggleScaleMode: () -> Unit = {},
     onTogglePhoneLens: () -> Unit,
     onRotatePhoneCam: () -> Unit = {},
     onRadioSourceSelected: (RadioInputSource) -> Unit,
@@ -79,8 +80,10 @@ fun FieroStreamScreen(
 
             Box(
                 modifier = Modifier
-                    .fillMaxSize()
-                    .background(Color.Black, RoundedCornerShape(8.dp))
+                    .fillMaxWidth()
+                    .aspectRatio(16f / 9f)
+                    .background(Color.Black, RoundedCornerShape(8.dp)),
+                contentAlignment = Alignment.Center
             ) {
                 AndroidView(
                     modifier = Modifier.fillMaxSize(),
@@ -181,6 +184,9 @@ fun FieroStreamScreen(
                 OutlinedButton(onClick = onRotatePhoneCam, modifier = Modifier.weight(1f)) {
                     val deg = state.transforms[CameraSourceId.PHONE]?.rotationDeg ?: 0
                     Text("Rot: ${deg}°", fontSize = 11.sp)
+                }
+                OutlinedButton(onClick = onToggleScaleMode, modifier = Modifier.weight(1f)) {
+                    Text(state.scaleMode.name, fontSize = 11.sp)
                 }
             }
 

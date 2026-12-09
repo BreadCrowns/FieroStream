@@ -158,6 +158,14 @@ class MainActivity : ComponentActivity() {
                         svc?.setPreviewSurface(surf)
                     },
                     onLayoutSelected = { svc?.setLayout(it) },
+                    onToggleScaleMode = {
+                        val next = if (state.scaleMode == com.fierostream.app.engine.ScaleMode.FILL) {
+                            com.fierostream.app.engine.ScaleMode.FIT
+                        } else {
+                            com.fierostream.app.engine.ScaleMode.FILL
+                        }
+                        svc?.setScaleMode(next)
+                    },
                     onTogglePhoneLens = { svc?.togglePhoneLens() },
                     onRotatePhoneCam = {
                         val cur = state.transforms[com.fierostream.app.engine.CameraSourceId.PHONE]

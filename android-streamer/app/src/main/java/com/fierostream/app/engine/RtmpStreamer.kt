@@ -43,6 +43,9 @@ class RtmpStreamer(
     private var lastFpsCheckMs = System.currentTimeMillis()
     private var measuredFps = 0
 
+    @Volatile private var cachedSps: ByteBuffer? = null
+    @Volatile private var cachedPps: ByteBuffer? = null
+
     fun startEncoders(width: Int, height: Int, fps: Int, bitrateKbps: Int): Surface {
         currentBitrateBps = bitrateKbps * 1000
         val vFormat = MediaFormat.createVideoFormat(MediaFormat.MIMETYPE_VIDEO_AVC, width, height).apply {
@@ -78,17 +81,27 @@ class RtmpStreamer(
 
     fun startRtmp(fullUrl: String, width: Int, height: Int, fps: Int) {
         if (isStreaming.get()) return
+        RemoteLogReporter.i("RtmpStreamer", "Connecting RTMP to ${fullUrl.substringBeforeLast("/")}/***")
         rtmpClient = RtmpClient(object : ConnectChecker {
             override fun onConnectionStarted(url: String) {
+                RemoteLogReporter.i("RtmpStreamer", "RTMP connection started")
                 onStatus("CONNECTING", currentBitrateBps / 1000, measuredFps)
             }
 
             override fun onConnectionSuccess() {
+                RemoteLogReporter.i("RtmpStreamer", "RTMP connected! sps=${cachedSps != null} pps=${cachedPps != null}")
+                val sps = cachedSps
+                val pps = cachedPps
+                if (sps != null && pps != null) {
+                    rtmpClient?.setVideoInfo(sps.duplicate(), pps.duplicate(), null)
+                }
+                requestSyncFrame()
                 isStreaming.set(true)
                 onStatus("LIVE", currentBitrateBps / 1000, measuredFps)
             }
 
             override fun onConnectionFailed(reason: String) {
+                RemoteLogReporter.e("RtmpStreamer", "RTMP failed: $reason")
                 isStreaming.set(false)
                 onStatus("FAILED: $reason", 0, measuredFps)
             }
@@ -98,21 +111,37 @@ class RtmpStreamer(
             }
 
             override fun onDisconnect() {
+                RemoteLogReporter.i("RtmpStreamer", "RTMP disconnected")
                 isStreaming.set(false)
                 onStatus("DISCONNECTED", 0, measuredFps)
             }
 
             override fun onAuthError() {
+                RemoteLogReporter.e("RtmpStreamer", "RTMP auth error")
                 isStreaming.set(false)
                 onStatus("AUTH_ERROR", 0, measuredFps)
             }
 
-            override fun onAuthSuccess() {}
+            override fun onAuthSuccess() {
+                RemoteLogReporter.i("RtmpStreamer", "RTMP auth success")
+            }
         }).apply {
             setVideoResolution(width, height)
             setFps(fps)
             setAudioInfo(WalkieAudioMixer.SAMPLE_RATE, false)
+            cachedSps?.let { sps ->
+                cachedPps?.let { pps ->
+                    setVideoInfo(sps.duplicate(), pps.duplicate(), null)
+                }
+            }
             connect(fullUrl)
+        }
+    }
+
+    private fun requestSyncFrame() {
+        runCatching {
+            val b = Bundle().apply { putInt(MediaCodec.PARAMETER_KEY_REQUEST_SYNC_FRAME, 0) }
+            videoEncoder?.setParameters(b)
         }
     }
 
@@ -183,7 +212,10 @@ class RtmpStreamer(
                     val sps = fmt.getByteBuffer("csd-0")
                     val pps = fmt.getByteBuffer("csd-1")
                     if (sps != null && pps != null) {
-                        rtmpClient?.setVideoInfo(sps, pps, null)
+                        cachedSps = cloneBuffer(sps)
+                        cachedPps = cloneBuffer(pps)
+                        RemoteLogReporter.i("RtmpStreamer", "Cached H264 SPS=${cachedSps?.remaining()} PPS=${cachedPps?.remaining()}")
+                        rtmpClient?.setVideoInfo(cachedSps!!.duplicate(), cachedPps!!.duplicate(), null)
                     }
                     if (isRecording.get() && muxer != null && muxerVideoTrack < 0) {
                         muxerVideoTrack = muxer!!.addTrack(fmt)
@@ -252,6 +284,15 @@ class RtmpStreamer(
             muxer?.start()
             muxerStarted = true
         }
+    }
+
+    private fun cloneBuffer(src: ByteBuffer): ByteBuffer {
+        val dup = src.duplicate()
+        dup.rewind()
+        val copy = ByteBuffer.allocateDirect(dup.remaining())
+        copy.put(dup)
+        copy.flip()
+        return copy
     }
 
     fun release() {

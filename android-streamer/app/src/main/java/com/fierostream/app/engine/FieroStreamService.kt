@@ -179,6 +179,10 @@ class FieroStreamService : Service() {
         directorClient.sendStateUpdate(_state.value)
     }
 
+    fun setScaleMode(mode: ScaleMode) {
+        updateState { it.copy(scaleMode = mode) }
+    }
+
     fun assignSlot(slot: String, cam: CameraSourceId) {
         updateState { st ->
             val nextSlots = when (slot) {

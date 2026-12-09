@@ -19,6 +19,11 @@ enum class LayoutPreset {
     GRID_3
 }
 
+enum class ScaleMode {
+    FILL,
+    FIT
+}
+
 enum class RadioInputSource {
     NONE,
     BLUETOOTH_SCO,
@@ -112,6 +117,7 @@ data class StreamStats(
 
 data class AppStreamState(
     val layout: LayoutPreset = LayoutPreset.PIP_1,
+    val scaleMode: ScaleMode = ScaleMode.FILL,
     val slots: SlotAssignment = SlotAssignment(),
     val transforms: Map<CameraSourceId, CameraTransform> = mapOf(
         CameraSourceId.PHONE to CameraTransform(rotationDeg = 90),

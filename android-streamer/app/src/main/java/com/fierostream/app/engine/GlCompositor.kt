@@ -57,6 +57,8 @@ class GlCompositor(
     private val surfaceTextures = arrayOfNulls<SurfaceTexture>(4)
     private val inputSurfaces = arrayOfNulls<Surface>(4)
     private val texMatrices = Array(4) { FloatArray(16).also { Matrix.setIdentityM(it, 0) } }
+    private val srcWidths = intArrayOf(1280, 1280, 1280, width)
+    private val srcHeights = intArrayOf(720, 720, 720, height)
 
     private val stateRef = AtomicReference(AppStreamState())
     private val running = AtomicBoolean(false)
@@ -165,17 +167,23 @@ class GlCompositor(
         val frameIntervalMs = (1000L / targetFps).coerceAtLeast(16L)
         handler.postDelayed({
             if (!running.get()) return@postDelayed
-            renderFrame()
+            try {
+                renderFrame()
+            } catch (t: Throwable) {
+                RemoteLogReporter.e("GlCompositor", "renderFrame error", t)
+            }
             scheduleNextFrame()
         }, frameIntervalMs)
     }
 
     private fun renderFrame() {
-        EGL14.eglMakeCurrent(eglDisplay, pbufferSurface, pbufferSurface, eglContext)
+        if (!EGL14.eglMakeCurrent(eglDisplay, pbufferSurface, pbufferSurface, eglContext)) return
         for (i in 0..3) {
             surfaceTextures[i]?.let { st ->
-                st.updateTexImage()
-                st.getTransformMatrix(texMatrices[i])
+                runCatching {
+                    st.updateTexImage()
+                    st.getTransformMatrix(texMatrices[i])
+                }
             }
         }
 
@@ -183,23 +191,34 @@ class GlCompositor(
         val ptsNs = System.nanoTime()
 
         if (encoderEglSurface != EGL14.EGL_NO_SURFACE) {
-            EGL14.eglMakeCurrent(eglDisplay, encoderEglSurface, encoderEglSurface, eglContext)
-            GLES20.glViewport(0, 0, width, height)
-            drawScene(state)
-            EGLExt.eglPresentationTimeANDROID(eglDisplay, encoderEglSurface, ptsNs)
-            EGL14.eglSwapBuffers(eglDisplay, encoderEglSurface)
+            if (EGL14.eglMakeCurrent(eglDisplay, encoderEglSurface, encoderEglSurface, eglContext)) {
+                GLES20.glViewport(0, 0, width, height)
+                drawScene(state)
+                EGLExt.eglPresentationTimeANDROID(eglDisplay, encoderEglSurface, ptsNs)
+                EGL14.eglSwapBuffers(eglDisplay, encoderEglSurface)
+            }
         }
 
         if (previewEglSurface != EGL14.EGL_NO_SURFACE) {
-            EGL14.eglMakeCurrent(eglDisplay, previewEglSurface, previewEglSurface, eglContext)
-            val wArr = IntArray(1)
-            val hArr = IntArray(1)
-            EGL14.eglQuerySurface(eglDisplay, previewEglSurface, EGL14.EGL_WIDTH, wArr, 0)
-            EGL14.eglQuerySurface(eglDisplay, previewEglSurface, EGL14.EGL_HEIGHT, hArr, 0)
-            GLES20.glViewport(0, 0, wArr[0].coerceAtLeast(1), hArr[0].coerceAtLeast(1))
-            drawScene(state)
-            maybeCaptureSnapshot(wArr[0], hArr[0])
-            EGL14.eglSwapBuffers(eglDisplay, previewEglSurface)
+            val surfValid = pendingPreviewSurface?.isValid == true
+            if (!surfValid) {
+                EGL14.eglMakeCurrent(eglDisplay, pbufferSurface, pbufferSurface, eglContext)
+                EGL14.eglDestroySurface(eglDisplay, previewEglSurface)
+                previewEglSurface = EGL14.EGL_NO_SURFACE
+            } else if (EGL14.eglMakeCurrent(eglDisplay, previewEglSurface, previewEglSurface, eglContext)) {
+                val wArr = IntArray(1)
+                val hArr = IntArray(1)
+                EGL14.eglQuerySurface(eglDisplay, previewEglSurface, EGL14.EGL_WIDTH, wArr, 0)
+                EGL14.eglQuerySurface(eglDisplay, previewEglSurface, EGL14.EGL_HEIGHT, hArr, 0)
+                GLES20.glViewport(0, 0, wArr[0].coerceAtLeast(1), hArr[0].coerceAtLeast(1))
+                drawScene(state)
+                maybeCaptureSnapshot(wArr[0], hArr[0])
+                EGL14.eglSwapBuffers(eglDisplay, previewEglSurface)
+            } else {
+                EGL14.eglMakeCurrent(eglDisplay, pbufferSurface, pbufferSurface, eglContext)
+                EGL14.eglDestroySurface(eglDisplay, previewEglSurface)
+                previewEglSurface = EGL14.EGL_NO_SURFACE
+            }
         }
     }
 
@@ -212,35 +231,36 @@ class GlCompositor(
         val mainIdx = camIndex(state.slots.main)
         val pip1Idx = camIndex(state.slots.pip1)
         val pip2Idx = camIndex(state.slots.pip2)
+        val mode = state.scaleMode
 
         when (state.layout) {
             LayoutPreset.FULLSCREEN -> {
-                drawLayer(mainIdx, state.transforms[state.slots.main], -1f, -1f, 1f, 1f, 1f)
+                drawLayer(mainIdx, state.transforms[state.slots.main], mode, -1f, -1f, 1f, 1f, 1f)
             }
             LayoutPreset.PIP_1 -> {
-                drawLayer(mainIdx, state.transforms[state.slots.main], -1f, -1f, 1f, 1f, 1f)
-                drawLayer(pip1Idx, state.transforms[state.slots.pip1], 0.36f, -0.92f, 0.94f, -0.34f, 1f)
+                drawLayer(mainIdx, state.transforms[state.slots.main], mode, -1f, -1f, 1f, 1f, 1f)
+                drawLayer(pip1Idx, state.transforms[state.slots.pip1], mode, 0.36f, -0.92f, 0.94f, -0.34f, 1f)
             }
             LayoutPreset.PIP_2 -> {
-                drawLayer(mainIdx, state.transforms[state.slots.main], -1f, -1f, 1f, 1f, 1f)
-                drawLayer(pip1Idx, state.transforms[state.slots.pip1], 0.36f, -0.92f, 0.94f, -0.34f, 1f)
-                drawLayer(pip2Idx, state.transforms[state.slots.pip2], -0.94f, -0.92f, -0.36f, -0.34f, 1f)
+                drawLayer(mainIdx, state.transforms[state.slots.main], mode, -1f, -1f, 1f, 1f, 1f)
+                drawLayer(pip1Idx, state.transforms[state.slots.pip1], mode, 0.36f, -0.92f, 0.94f, -0.34f, 1f)
+                drawLayer(pip2Idx, state.transforms[state.slots.pip2], mode, -0.94f, -0.92f, -0.36f, -0.34f, 1f)
             }
             LayoutPreset.SPLIT_2 -> {
-                drawLayer(mainIdx, state.transforms[state.slots.main], -1f, -1f, 0f, 1f, 1f)
-                drawLayer(pip1Idx, state.transforms[state.slots.pip1], 0f, -1f, 1f, 1f, 1f)
+                drawLayer(mainIdx, state.transforms[state.slots.main], mode, -1f, -1f, 0f, 1f, 1f)
+                drawLayer(pip1Idx, state.transforms[state.slots.pip1], mode, 0f, -1f, 1f, 1f, 1f)
             }
             LayoutPreset.GRID_3 -> {
-                drawLayer(mainIdx, state.transforms[state.slots.main], -1f, -1f, 0.34f, 1f, 1f)
-                drawLayer(pip1Idx, state.transforms[state.slots.pip1], 0.34f, 0f, 1f, 1f, 1f)
-                drawLayer(pip2Idx, state.transforms[state.slots.pip2], 0.34f, -1f, 1f, 0f, 1f)
+                drawLayer(mainIdx, state.transforms[state.slots.main], mode, -1f, -1f, 0.34f, 1f, 1f)
+                drawLayer(pip1Idx, state.transforms[state.slots.pip1], mode, 0.34f, 0f, 1f, 1f, 1f)
+                drawLayer(pip2Idx, state.transforms[state.slots.pip2], mode, 0.34f, -1f, 1f, 0f, 1f)
             }
         }
 
         if (state.overlay.visible && state.overlay.opacity > 0.01f) {
             GLES20.glEnable(GLES20.GL_BLEND)
             GLES20.glBlendFunc(GLES20.GL_SRC_ALPHA, GLES20.GL_ONE_MINUS_SRC_ALPHA)
-            drawLayer(3, null, -1f, -1f, 1f, 1f, state.overlay.opacity)
+            drawLayer(3, null, ScaleMode.FIT, -1f, -1f, 1f, 1f, state.overlay.opacity)
             GLES20.glDisable(GLES20.GL_BLEND)
         }
     }
@@ -248,40 +268,63 @@ class GlCompositor(
     private fun drawLayer(
         texSlot: Int,
         transform: CameraTransform?,
+        scaleMode: ScaleMode,
         left: Float,
         bottom: Float,
         right: Float,
         top: Float,
         alpha: Float
     ) {
-        val mvp = FloatArray(16)
-        Matrix.setIdentityM(mvp, 0)
-        val sx = (right - left) / 2f
-        val sy = (top - bottom) / 2f
+        val rotDeg = transform?.rotationDeg ?: 0
+        val swapped = (rotDeg % 180) != 0
+        val rawW = if (swapped) srcHeights[texSlot].toFloat() else srcWidths[texSlot].toFloat()
+        val rawH = if (swapped) srcWidths[texSlot].toFloat() else srcHeights[texSlot].toFloat()
+        val srcAspect = rawW / rawH
+
+        val boxW = ((right - left) * 0.5f) * width.toFloat()
+        val boxH = ((top - bottom) * 0.5f) * height.toFloat()
+        val dstAspect = (boxW / boxH).coerceAtLeast(0.01f)
+
+        var sx = (right - left) / 2f
+        var sy = (top - bottom) / 2f
         val tx = (left + right) / 2f
         val ty = (bottom + top) / 2f
+
+        var uvScaleX = 1f
+        var uvScaleY = 1f
+
+        if (scaleMode == ScaleMode.FIT) {
+            if (srcAspect > dstAspect) {
+                sy *= (dstAspect / srcAspect)
+            } else {
+                sx *= (srcAspect / dstAspect)
+            }
+        } else {
+            // ScaleMode.FILL: center-crop UVs so video never distorts
+            if (srcAspect > dstAspect) {
+                uvScaleX = dstAspect / srcAspect
+            } else {
+                uvScaleY = srcAspect / dstAspect
+            }
+        }
+
+        val mvp = FloatArray(16)
+        Matrix.setIdentityM(mvp, 0)
         Matrix.translateM(mvp, 0, tx, ty, 0f)
         Matrix.scaleM(mvp, 0, sx, sy, 1f)
 
         val finalTexMat = FloatArray(16)
-        if (transform != null && (transform.rotationDeg != 0 || transform.flipH || transform.flipV)) {
-            val uvOp = FloatArray(16)
-            Matrix.setIdentityM(uvOp, 0)
-            Matrix.translateM(uvOp, 0, 0.5f, 0.5f, 0f)
-            if (transform.rotationDeg != 0) {
-                // Positive rotationDeg rotates displayed image CCW (so 90 fixes 90deg CW)
-                Matrix.rotateM(uvOp, 0, -transform.rotationDeg.toFloat(), 0f, 0f, 1f)
-            }
-            val fx = if (transform.flipH) -1f else 1f
-            val fy = if (transform.flipV) -1f else 1f
-            if (fx != 1f || fy != 1f) {
-                Matrix.scaleM(uvOp, 0, fx, fy, 1f)
-            }
-            Matrix.translateM(uvOp, 0, -0.5f, -0.5f, 0f)
-            Matrix.multiplyMM(finalTexMat, 0, texMatrices[texSlot], 0, uvOp, 0)
-        } else {
-            System.arraycopy(texMatrices[texSlot], 0, finalTexMat, 0, 16)
+        val uvOp = FloatArray(16)
+        Matrix.setIdentityM(uvOp, 0)
+        Matrix.translateM(uvOp, 0, 0.5f, 0.5f, 0f)
+        if (rotDeg != 0) {
+            Matrix.rotateM(uvOp, 0, -rotDeg.toFloat(), 0f, 0f, 1f)
         }
+        val fx = (if (transform?.flipH == true) -1f else 1f) * (if (swapped) uvScaleY else uvScaleX)
+        val fy = (if (transform?.flipV == true) -1f else 1f) * (if (swapped) uvScaleX else uvScaleY)
+        Matrix.scaleM(uvOp, 0, fx, fy, 1f)
+        Matrix.translateM(uvOp, 0, -0.5f, -0.5f, 0f)
+        Matrix.multiplyMM(finalTexMat, 0, texMatrices[texSlot], 0, uvOp, 0)
 
         GLES20.glActiveTexture(GLES20.GL_TEXTURE0)
         GLES20.glBindTexture(GLES11Ext.GL_TEXTURE_EXTERNAL_OES, texIds[texSlot])
