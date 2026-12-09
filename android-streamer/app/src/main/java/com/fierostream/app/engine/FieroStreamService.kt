@@ -119,19 +119,25 @@ class FieroStreamService : Service() {
         val encoderSurface = rtmpStreamer.startEncoders(cfg.width, cfg.height, cfg.fps, cfg.targetBitrateKbps)
         compositor.setEncoderSurface(encoderSurface)
         compositor.start { phoneSt, usb1St, usb2St, overlaySurf ->
-            phoneCam.start(phoneSt, _state.value.stats.phoneLens)
+            runCatching { phoneCam.start(phoneSt, _state.value.stats.phoneLens) }
+                .onFailure { RemoteLogReporter.e("FieroStreamService", "PhoneCam failed", it) }
             Handler(Looper.getMainLooper()).post {
                 try {
                     usbCams.start(usb1St, usb2St)
-                } catch (e: Exception) {
-                    Log.e("FieroStreamService", "USB camera init failed", e)
+                } catch (t: Throwable) {
+                    RemoteLogReporter.e("FieroStreamService", "USB camera init failed", t)
                 }
             }
-            overlayRenderer.start(overlaySurf, _state.value.overlay.url)
+            runCatching { overlayRenderer.start(overlaySurf, _state.value.overlay.url) }
+                .onFailure { RemoteLogReporter.e("FieroStreamService", "Overlay failed", it) }
         }
 
-        audioMixer.start { pcm, len ->
-            rtmpStreamer.feedAudioPcm(pcm, len)
+        try {
+            audioMixer.start { pcm, len ->
+                rtmpStreamer.feedAudioPcm(pcm, len)
+            }
+        } catch (t: Throwable) {
+            RemoteLogReporter.e("FieroStreamService", "AudioMixer start failed", t)
         }
 
         startTelemetryLoop()

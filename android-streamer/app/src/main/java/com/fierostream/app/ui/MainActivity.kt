@@ -86,7 +86,10 @@ class MainActivity : ComponentActivity() {
                 add(Manifest.permission.POST_NOTIFICATIONS)
             }
         }.toTypedArray()
-        permissionLauncher.launch(perms)
+
+        if (previousCrash == null) {
+            permissionLauncher.launch(perms)
+        }
 
         setContent {
             MaterialTheme(colorScheme = darkColorScheme()) {
@@ -119,6 +122,7 @@ class MainActivity : ComponentActivity() {
                         onDismissRequest = {
                             crashFile.delete()
                             crashText = null
+                            permissionLauncher.launch(perms)
                         },
                         title = { Text("Previous Crash Log") },
                         text = {
@@ -132,7 +136,8 @@ class MainActivity : ComponentActivity() {
                             TextButton(onClick = {
                                 crashFile.delete()
                                 crashText = null
-                            }) { Text("Dismiss") }
+                                permissionLauncher.launch(perms)
+                            }) { Text("Continue") }
                         }
                     )
                 }

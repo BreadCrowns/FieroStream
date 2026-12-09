@@ -68,7 +68,9 @@ object RemoteLogReporter {
 
     fun sendCrash(stackTrace: String) {
         enqueue("CRASH", "UncaughtException", stackTrace)
-        executor.execute { flush() }
+        val t = Thread { flush() }
+        t.start()
+        runCatching { t.join(2500) }
     }
 
     private fun enqueue(level: String, tag: String, msg: String) {
