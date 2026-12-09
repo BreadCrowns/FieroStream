@@ -1,30 +1,31 @@
 package com.fierostream.app.ui
 
 import android.Manifest
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.ServiceConnection
+import android.graphics.Color
 import android.os.Build
 import android.os.Bundle
 import android.os.IBinder
 import android.view.WindowManager
+import android.widget.Button
+import android.widget.LinearLayout
+import android.widget.ScrollView
+import android.widget.TextView
+import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Modifier
-import androidx.compose.ui.unit.sp
 import com.fierostream.app.engine.AppStreamState
 import com.fierostream.app.engine.FieroStreamService
 import com.fierostream.app.engine.RemoteLogReporter
@@ -63,16 +64,62 @@ class MainActivity : ComponentActivity() {
         val previousCrash = if (crashFile.exists()) crashFile.readText() else null
         if (previousCrash != null) {
             RemoteLogReporter.sendCrash(previousCrash)
-        }
-        RemoteLogReporter.i("MainActivity", "App launched (v0.1.2)")
-        val prevHandler = Thread.getDefaultUncaughtExceptionHandler()
-        Thread.setDefaultUncaughtExceptionHandler { thread, throwable ->
-            val trace = throwable.stackTraceToString()
-            runCatching { crashFile.writeText(trace) }
-            runCatching { RemoteLogReporter.sendCrash(trace) }
-            prevHandler?.uncaughtException(thread, throwable)
+            showCrashScreen(crashFile, previousCrash)
+            return
         }
 
+        RemoteLogReporter.i("MainActivity", "App launched (v0.1.4)")
+        launchNormalUi()
+    }
+
+    private fun showCrashScreen(crashFile: File, trace: String) {
+        val root = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setBackgroundColor(Color.parseColor("#0D1117"))
+            setPadding(36, 36, 36, 36)
+        }
+        val title = TextView(this).apply {
+            text = "FieroStream Crash Log"
+            setTextColor(Color.parseColor("#F85149"))
+            textSize = 18f
+        }
+        val btnRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            setPadding(0, 16, 0, 16)
+        }
+        val copyBtn = Button(this).apply {
+            text = "Copy Log"
+            setOnClickListener {
+                val cm = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                cm.setPrimaryClip(ClipData.newPlainText("FieroStream Crash", trace))
+                Toast.makeText(this@MainActivity, "Copied crash log", Toast.LENGTH_SHORT).show()
+            }
+        }
+        val retryBtn = Button(this).apply {
+            text = "Clear & Retry"
+            setOnClickListener {
+                crashFile.delete()
+                launchNormalUi()
+            }
+        }
+        btnRow.addView(copyBtn)
+        btnRow.addView(retryBtn)
+
+        val scroll = ScrollView(this)
+        val body = TextView(this).apply {
+            text = trace
+            setTextColor(Color.parseColor("#E6EDF3"))
+            textSize = 12f
+        }
+        scroll.addView(body)
+
+        root.addView(title)
+        root.addView(btnRow)
+        root.addView(scroll)
+        setContentView(root)
+    }
+
+    private fun launchNormalUi() {
         val perms = buildList {
             add(Manifest.permission.CAMERA)
             add(Manifest.permission.RECORD_AUDIO)
@@ -87,13 +134,10 @@ class MainActivity : ComponentActivity() {
             }
         }.toTypedArray()
 
-        if (previousCrash == null) {
-            permissionLauncher.launch(perms)
-        }
+        permissionLauncher.launch(perms)
 
         setContent {
             MaterialTheme(colorScheme = darkColorScheme()) {
-                var crashText by androidx.compose.runtime.remember { mutableStateOf(previousCrash) }
                 val svc = streamService
                 val state by (svc?.state?.collectAsState() ?: rememberDefaultState())
                 FieroStreamScreen(
@@ -116,31 +160,6 @@ class MainActivity : ComponentActivity() {
                     },
                     onConnectDirector = { svc?.connectDirector() }
                 )
-
-                if (crashText != null) {
-                    AlertDialog(
-                        onDismissRequest = {
-                            crashFile.delete()
-                            crashText = null
-                            permissionLauncher.launch(perms)
-                        },
-                        title = { Text("Previous Crash Log") },
-                        text = {
-                            Text(
-                                text = crashText ?: "",
-                                fontSize = 11.sp,
-                                modifier = Modifier.verticalScroll(rememberScrollState())
-                            )
-                        },
-                        confirmButton = {
-                            TextButton(onClick = {
-                                crashFile.delete()
-                                crashText = null
-                                permissionLauncher.launch(perms)
-                            }) { Text("Continue") }
-                        }
-                    )
-                }
             }
         }
     }
