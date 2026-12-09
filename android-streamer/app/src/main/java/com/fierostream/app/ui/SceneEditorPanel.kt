@@ -43,6 +43,7 @@ fun SceneCanvasEditorOverlay(
             if (!cam.visible) return@forEach
             val isSelected = cam.id == selectedLayerId
             EditableLayerBox(
+                layerId = cam.id,
                 label = "CAM: ${cam.source.name} (${cam.rotationDeg}°)",
                 x = cam.x,
                 y = cam.y,
@@ -75,6 +76,7 @@ fun SceneCanvasEditorOverlay(
             if (!ov.visible) return@forEach
             val isSelected = ov.id == selectedLayerId
             EditableLayerBox(
+                layerId = ov.id,
                 label = "HTML: ${ov.name}",
                 x = ov.x,
                 y = ov.y,
@@ -106,6 +108,7 @@ fun SceneCanvasEditorOverlay(
 
 @Composable
 private fun EditableLayerBox(
+    layerId: String,
     label: String,
     x: Float,
     y: Float,
@@ -124,6 +127,12 @@ private fun EditableLayerBox(
     val dpW = with(LocalDensity.current) { (w * canvasW).toDp() }
     val dpH = with(LocalDensity.current) { (h * canvasH).toDp() }
 
+    val currentOnSelect by rememberUpdatedState(onSelect)
+    val currentOnDragDelta by rememberUpdatedState(onDragDelta)
+    val currentOnResizeDelta by rememberUpdatedState(onResizeDelta)
+    val currentCanvasW by rememberUpdatedState(canvasW)
+    val currentCanvasH by rememberUpdatedState(canvasH)
+
     Box(
         modifier = Modifier
             .offset { IntOffset(pxX, pxY) }
@@ -133,15 +142,15 @@ private fun EditableLayerBox(
                 color = if (isSelected) accentColor else accentColor.copy(alpha = 0.5f)
             )
             .background(if (isSelected) accentColor.copy(alpha = 0.08f) else Color.Transparent)
-            .pointerInput(x, y, w, h) {
-                detectTapGestures { onSelect() }
+            .pointerInput(layerId) {
+                detectTapGestures { currentOnSelect() }
             }
-            .pointerInput(x, y, w, h) {
+            .pointerInput(layerId) {
                 detectDragGestures(
-                    onDragStart = { onSelect() },
+                    onDragStart = { currentOnSelect() },
                     onDrag = { change, dragAmount ->
                         change.consume()
-                        onDragDelta(dragAmount.x / canvasW, dragAmount.y / canvasH)
+                        currentOnDragDelta(dragAmount.x / currentCanvasW, dragAmount.y / currentCanvasH)
                     }
                 )
             }
@@ -160,20 +169,20 @@ private fun EditableLayerBox(
         Box(
             modifier = Modifier
                 .align(Alignment.BottomEnd)
-                .size(26.dp)
-                .background(accentColor, RoundedCornerShape(topStart = 6.dp))
-                .pointerInput(x, y, w, h) {
+                .size(34.dp)
+                .background(accentColor, RoundedCornerShape(topStart = 8.dp))
+                .pointerInput(layerId) {
                     detectDragGestures(
-                        onDragStart = { onSelect() },
+                        onDragStart = { currentOnSelect() },
                         onDrag = { change, dragAmount ->
                             change.consume()
-                            onResizeDelta(dragAmount.x / canvasW, dragAmount.y / canvasH)
+                            currentOnResizeDelta(dragAmount.x / currentCanvasW, dragAmount.y / currentCanvasH)
                         }
                     )
                 },
             contentAlignment = Alignment.Center
         ) {
-            Text("↘", color = Color.Black, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+            Text("↘", color = Color.Black, fontSize = 14.sp, fontWeight = FontWeight.Bold)
         }
     }
 }

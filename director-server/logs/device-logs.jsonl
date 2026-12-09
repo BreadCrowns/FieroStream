@@ -205,3 +205,24 @@
 {"ts":1796799168414,"iso":"2026-12-09T06:52:48.414Z","level":"INFO","tag":"OverlayWebView","message":"Loaded: https://breadcrowns.github.io/race-telemetry/widget-gps-minimal.html?v=15","device":"Google Pixel 10 Pro XL (SDK 37)"}
 {"ts":1796799195755,"iso":"2026-12-09T06:53:15.755Z","level":"INFO","tag":"DualUsbCameraManager","message":"Starting discoveryHelper","device":"Google Pixel 10 Pro XL (SDK 37)"}
 {"ts":1796799195767,"iso":"2026-12-09T06:53:15.767Z","level":"INFO","tag":"DualUsbCameraManager","message":"Existing UVC devices: 0","device":"Google Pixel 10 Pro XL (SDK 37)"}
+{"ts":1796800056851,"iso":"2026-12-09T07:07:36.851Z","level":"WARN","tag":"PhoneCameraSource","message":"Camera disconnected","device":"Google Pixel 10 Pro XL (SDK 37)"}
+{"ts":1796800198969,"iso":"2026-12-09T07:09:58.969Z","level":"INFO","tag":"MainActivity","message":"App launched (v0.1.4)","device":"Google Pixel 10 Pro XL (SDK 37)"}
+{"ts":1796800199332,"iso":"2026-12-09T07:09:59.332Z","level":"INFO","tag":"MainActivity","message":"Permissions result: cam=true mic=true","device":"Google Pixel 10 Pro XL (SDK 37)"}
+{"ts":1796800204600,"iso":"2026-12-09T07:10:04.600Z","level":"STEP","tag":"FieroStreamService","message":"1. onCreate started","device":"Google Pixel 10 Pro XL (SDK 37)"}
+{"ts":1796800204648,"iso":"2026-12-09T07:10:04.648Z","level":"STEP","tag":"FieroStreamService","message":"2. startForeground ok","device":"Google Pixel 10 Pro XL (SDK 37)"}
+{"ts":1796800204716,"iso":"2026-12-09T07:10:04.716Z","level":"STEP","tag":"FieroStreamService","message":"3. starting encoders","device":"Google Pixel 10 Pro XL (SDK 37)"}
+{"ts":1796800204940,"iso":"2026-12-09T07:10:04.940Z","level":"STEP","tag":"FieroStreamService","message":"4. encoders started, starting compositor","device":"Google Pixel 10 Pro XL (SDK 37)"}
+{"ts":1796800204966,"iso":"2026-12-09T07:10:04.966Z","level":"STEP","tag":"FieroStreamService","message":"8. starting audioMixer","device":"Google Pixel 10 Pro XL (SDK 37)"}
+{"ts":1796800204992,"iso":"2026-12-09T07:10:04.992Z","level":"STEP","tag":"FieroStreamService","message":"5. compositor surfaces ready","device":"Google Pixel 10 Pro XL (SDK 37)"}
+{"ts":1796800205017,"iso":"2026-12-09T07:10:05.017Z","level":"STEP","tag":"FieroStreamService","message":"9. audioMixer started","device":"Google Pixel 10 Pro XL (SDK 37)"}
+{"ts":1796800205024,"iso":"2026-12-09T07:10:05.024Z","level":"INFO","tag":"PhoneCameraSource","message":"Opening cameraId=0 lens=BACK","device":"Google Pixel 10 Pro XL (SDK 37)"}
+{"ts":1796800205035,"iso":"2026-12-09T07:10:05.035Z","level":"STEP","tag":"FieroStreamService","message":"10. onCreate complete","device":"Google Pixel 10 Pro XL (SDK 37)"}
+{"ts":1796800205048,"iso":"2026-12-09T07:10:05.048Z","level":"STEP","tag":"FieroStreamService","message":"6. phoneCam started","device":"Google Pixel 10 Pro XL (SDK 37)"}
+{"ts":1796800205048,"iso":"2026-12-09T07:10:05.048Z","level":"INFO","tag":"PhoneCameraSource","message":"Camera opened: 0","device":"Google Pixel 10 Pro XL (SDK 37)"}
+{"ts":1796800205093,"iso":"2026-12-09T07:10:05.093Z","level":"STEP","tag":"FieroStreamService","message":"7. overlay started","device":"Google Pixel 10 Pro XL (SDK 37)"}
+{"ts":1796800205101,"iso":"2026-12-09T07:10:05.101Z","level":"INFO","tag":"PhoneCameraSource","message":"CaptureSession configured","device":"Google Pixel 10 Pro XL (SDK 37)"}
+{"ts":1796800205146,"iso":"2026-12-09T07:10:05.146Z","level":"INFO","tag":"OverlayWebView[0]","message":"Loading: https://breadcrowns.github.io/race-telemetry/widget-gps-minimal.html?v=15","device":"Google Pixel 10 Pro XL (SDK 37)"}
+{"ts":1796800205177,"iso":"2026-12-09T07:10:05.177Z","level":"INFO","tag":"RtmpStreamer","message":"Cached H264 SPS=23 PPS=8","device":"Google Pixel 10 Pro XL (SDK 37)"}
+{"ts":1796800205726,"iso":"2026-12-09T07:10:05.726Z","level":"INFO","tag":"OverlayWebView[0]","message":"Loaded: https://breadcrowns.github.io/race-telemetry/widget-gps-minimal.html?v=15","device":"Google Pixel 10 Pro XL (SDK 37)"}
+{"ts":1796800331873,"iso":"2026-12-09T07:12:11.873Z","level":"INFO","tag":"OverlayWebView[1]","message":"Loading: https://breadcrowns.github.io/race-telemetry/lemons-sonoma-overlay.html","device":"Google Pixel 10 Pro XL (SDK 37)"}
+{"ts":1796800332449,"iso":"2026-12-09T07:12:12.449Z","level":"INFO","tag":"OverlayWebView[1]","message":"Loaded: https://breadcrowns.github.io/race-telemetry/lemons-sonoma-overlay.html","device":"Google Pixel 10 Pro XL (SDK 37)"}

@@ -358,14 +358,25 @@ class GlCompositor(
         val uvOp = FloatArray(16)
         Matrix.setIdentityM(uvOp, 0)
         Matrix.translateM(uvOp, 0, 0.5f, 0.5f, 0f)
-        if (rotDeg != 0) {
-            Matrix.rotateM(uvOp, 0, -rotDeg.toFloat(), 0f, 0f, 1f)
+        // Exact 90-degree integer rotation + tiny inset (0.996) to prevent OES edge scanlines
+        val rNorm = ((rotDeg % 360) + 360) % 360
+        when (rNorm) {
+            90 -> {
+                uvOp[0] = 0f; uvOp[1] = -1f
+                uvOp[4] = 1f; uvOp[5] = 0f
+            }
+            180 -> {
+                uvOp[0] = -1f; uvOp[1] = 0f
+                uvOp[4] = 0f; uvOp[5] = -1f
+            }
+            270 -> {
+                uvOp[0] = 0f; uvOp[1] = 1f
+                uvOp[4] = -1f; uvOp[5] = 0f
+            }
         }
-        val fx = if (flipH) -1f else 1f
-        val fy = if (flipV) -1f else 1f
-        if (fx != 1f || fy != 1f) {
-            Matrix.scaleM(uvOp, 0, fx, fy, 1f)
-        }
+        val fx = (if (flipH) -1f else 1f) * 0.996f
+        val fy = (if (flipV) -1f else 1f) * 0.996f
+        Matrix.scaleM(uvOp, 0, fx, fy, 1f)
         Matrix.translateM(uvOp, 0, -0.5f, -0.5f, 0f)
         Matrix.multiplyMM(finalTexMat, 0, texMatrices[texSlot], 0, uvOp, 0)
 
