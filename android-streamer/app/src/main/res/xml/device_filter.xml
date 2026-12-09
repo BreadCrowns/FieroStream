@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- USB Video Class (UVC) devices: class=239 (Miscellaneous), subclass=2, protocol=1 or class=14 (Video) -->
+    <usb-device class="239" subclass="2" />
+    <usb-device class="14" />
+</resources>

@@ -1,0 +1,383 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>FieroStream — Pit-Wall Remote Director</title>
+  <style>
+    :root {
+      --bg: #0d1117;
+      --card: #161b22;
+      --border: #30363d;
+      --text: #e6edf3;
+      --muted: #8b949e;
+      --accent: #f85149;
+      --blue: #58a6ff;
+      --green: #3fb950;
+      --amber: #d29922;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      padding: 16px;
+    }
+    header {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 12px;
+      align-items: center;
+      justify-content: space-between;
+      margin-bottom: 16px;
+      padding-bottom: 12px;
+      border-bottom: 1px solid var(--border);
+    }
+    .brand { font-size: 1.25rem; font-weight: 700; letter-spacing: 0.5px; }
+    .pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 4px 10px;
+      border-radius: 999px;
+      font-size: 0.8rem;
+      background: var(--card);
+      border: 1px solid var(--border);
+    }
+    .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--muted); }
+    .dot.on { background: var(--green); }
+    .dot.live { background: var(--accent); animation: pulse 1.2s infinite; }
+    @keyframes pulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.35; } }
+
+    .grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(320px, 1fr));
+      gap: 16px;
+    }
+    .card {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 16px;
+    }
+    .card h2 {
+      margin: 0 0 12px 0;
+      font-size: 0.95rem;
+      text-transform: uppercase;
+      letter-spacing: 0.06em;
+      color: var(--muted);
+    }
+    .btn-row { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 10px; }
+    button {
+      background: #21262d;
+      color: var(--text);
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      padding: 8px 12px;
+      cursor: pointer;
+      font-size: 0.85rem;
+      font-weight: 600;
+    }
+    button:hover { border-color: var(--blue); }
+    button.active { background: var(--blue); color: #0d1117; border-color: var(--blue); }
+    button.danger { background: var(--accent); color: #fff; border-color: var(--accent); }
+    button.success { background: var(--green); color: #0d1117; border-color: var(--green); }
+
+    label { display: block; font-size: 0.8rem; color: var(--muted); margin: 8px 0 4px; }
+    input[type="text"], input[type="url"], select, textarea {
+      width: 100%;
+      background: var(--bg);
+      color: var(--text);
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      padding: 8px;
+      font-size: 0.85rem;
+    }
+    input[type="range"] { width: 100%; }
+    .stats-grid {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 8px;
+      margin-top: 8px;
+    }
+    .stat {
+      background: var(--bg);
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      padding: 8px;
+      text-align: center;
+    }
+    .stat .val { font-size: 1.05rem; font-weight: 700; }
+    .stat .lbl { font-size: 0.7rem; color: var(--muted); }
+    .preview-box {
+      width: 100%;
+      aspect-ratio: 16/9;
+      background: #000;
+      border-radius: 8px;
+      overflow: hidden;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      border: 1px solid var(--border);
+    }
+    .preview-box img { width: 100%; height: 100%; object-fit: contain; }
+  </style>
+</head>
+<body>
+  <header>
+    <div class="brand">FieroStream <span style="color:var(--muted);font-weight:400;">Pit-Wall Director</span></div>
+    <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;">
+      <input id="roomInput" type="text" value="fiero-1" style="width:110px;" title="Room ID" />
+      <button onclick="connectWs()">Connect</button>
+      <span class="pill"><span id="wsDot" class="dot"></span><span id="wsText">Disconnected</span></span>
+      <span class="pill"><span id="phoneDot" class="dot"></span><span id="phoneText">Car Offline</span></span>
+      <span class="pill"><span id="liveDot" class="dot"></span><span id="liveText">IDLE</span></span>
+    </div>
+  </header>
+
+  <div class="grid">
+    <!-- Preview & Stream Health -->
+    <div class="card">
+      <h2>Program Preview &amp; Telemetry</h2>
+      <div class="preview-box">
+        <img id="previewImg" alt="Waiting for preview..." />
+      </div>
+      <div class="btn-row" style="margin-top:10px;">
+        <button id="previewToggleBtn" onclick="togglePreview()">Enable 1 FPS Preview</button>
+        <button id="streamBtn" class="success" onclick="toggleStream()">Start Stream</button>
+        <button id="recordBtn" onclick="toggleRecord()">Local Rec: OFF</button>
+      </div>
+      <div class="stats-grid">
+        <div class="stat"><div class="val" id="stBitrate">0 kbps</div><div class="lbl">Bitrate</div></div>
+        <div class="stat"><div class="val" id="stFps">0 fps</div><div class="lbl">FPS</div></div>
+        <div class="stat"><div class="val" id="stTemp">-- °C</div><div class="lbl">Phone Temp</div></div>
+        <div class="stat"><div class="val" id="stBat">-- %</div><div class="lbl">Battery</div></div>
+        <div class="stat"><div class="val" id="stUsb1">OFF</div><div class="lbl">USB Cam 1</div></div>
+        <div class="stat"><div class="val" id="stUsb2">OFF</div><div class="lbl">USB Cam 2</div></div>
+        <div class="stat"><div class="val" id="stSpeed">0 mph</div><div class="lbl">Speed</div></div>
+        <div class="stat"><div class="val" id="stMcu">OFF</div><div class="lbl">Panel MCU</div></div>
+        <div class="stat"><div class="val" id="stTel">OFF</div><div class="lbl">Cloudflare</div></div>
+      </div>
+    </div>
+
+    <!-- Camera Layout & Slots -->
+    <div class="card">
+      <h2>Camera Layout &amp; Angles</h2>
+      <label>Layout Preset</label>
+      <div class="btn-row" id="layoutBtns">
+        <button data-layout="FULLSCREEN" onclick="setLayout('FULLSCREEN')">Fullscreen</button>
+        <button data-layout="PIP_1" onclick="setLayout('PIP_1')">1 Main + 1 PiP</button>
+        <button data-layout="PIP_2" onclick="setLayout('PIP_2')">1 Main + 2 PiP</button>
+        <button data-layout="SPLIT_2" onclick="setLayout('SPLIT_2')">2-Up Split</button>
+        <button data-layout="GRID_3" onclick="setLayout('GRID_3')">3-Up Grid</button>
+      </div>
+
+      <label>Main Camera</label>
+      <div class="btn-row">
+        <button onclick="assignSlot('main', 'PHONE')">Phone Cam</button>
+        <button onclick="assignSlot('main', 'USB_1')">USB Cam 1</button>
+        <button onclick="assignSlot('main', 'USB_2')">USB Cam 2</button>
+        <button onclick="sendCmd({ type: 'toggle_phone_lens' })">Flip Phone Front/Back</button>
+      </div>
+
+      <label>PiP / Secondary Camera</label>
+      <div class="btn-row">
+        <button onclick="assignSlot('pip1', 'PHONE')">Phone Cam</button>
+        <button onclick="assignSlot('pip1', 'USB_1')">USB Cam 1</button>
+        <button onclick="assignSlot('pip1', 'USB_2')">USB Cam 2</button>
+      </div>
+
+      <label>Camera Transform (Rotation / Mirror)</label>
+      <div class="btn-row">
+        <select id="transformCam" style="width:auto;">
+          <option value="PHONE">Phone Cam</option>
+          <option value="USB_1">USB Cam 1</option>
+          <option value="USB_2">USB Cam 2</option>
+        </select>
+        <button onclick="rotateCam(90)">Rotate +90°</button>
+        <button onclick="flipCam('H')">Mirror H</button>
+        <button onclick="flipCam('V')">Flip V</button>
+      </div>
+    </div>
+
+    <!-- HTML Overlay -->
+    <div class="card">
+      <h2>HTML Overlay (WebView)</h2>
+      <label>Overlay URL</label>
+      <input id="overlayUrl" type="url" placeholder="https://your-telemetry-overlay/index.html" />
+      <div class="btn-row" style="margin-top:8px;">
+        <button class="active" onclick="applyOverlay(true)">Load &amp; Show</button>
+        <button onclick="applyOverlay(false)">Hide Overlay</button>
+        <button onclick="sendCmd({ type: 'reload_overlay' })">Reload</button>
+      </div>
+      <label>Overlay Opacity (<span id="opacityVal">100%</span>)</label>
+      <input id="overlayOpacity" type="range" min="0" max="100" value="100" oninput="updateOpacity(this.value)" />
+
+      <label>Push Live JSON to Overlay (window.onDirectorData)</label>
+      <textarea id="overlayJson" rows="3">{"flag":"GREEN","driver":"Driver 1","note":"Box this lap"}</textarea>
+      <div class="btn-row" style="margin-top:8px;">
+        <button onclick="pushOverlayData()">Push JSON</button>
+      </div>
+    </div>
+
+    <!-- Walkie Radio & Audio Mixer -->
+    <div class="card">
+      <h2>Walkie Radio &amp; Audio Mixer</h2>
+      <label>Walkie Radio Input Source</label>
+      <div class="btn-row">
+        <button onclick="setAudio({ radioSource: 'NONE' })">Off</button>
+        <button onclick="setAudio({ radioSource: 'BLUETOOTH_SCO' })">BT HFP/SCO</button>
+        <button onclick="setAudio({ radioSource: 'USB_AUDIO' })">USB Audio / Line-In</button>
+      </div>
+
+      <label>Radio Gain (<span id="radGainVal">100%</span>)</label>
+      <input id="radGain" type="range" min="0" max="200" value="100" oninput="onAudioSlider()" />
+      <div class="btn-row" style="margin-top:6px;">
+        <button id="radMuteBtn" onclick="toggleMute('radio')">Radio Mute: OFF</button>
+      </div>
+
+      <label>Cockpit / Phone Mic Gain (<span id="micGainVal">70%</span>)</label>
+      <input id="micGain" type="range" min="0" max="200" value="70" oninput="onAudioSlider()" />
+      <div class="btn-row" style="margin-top:6px;">
+        <button id="micMuteBtn" onclick="toggleMute('mic')">Mic Mute: OFF</button>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    let ws = null;
+    let previewEnabled = false;
+    let isStreaming = false;
+    let isRecording = false;
+    let radioMuted = false;
+    let micMuted = false;
+    const camTransforms = {
+      PHONE: { rotation: 0, flipH: false, flipV: false },
+      USB_1: { rotation: 0, flipH: false, flipV: false },
+      USB_2: { rotation: 0, flipH: false, flipV: false },
+    };
+
+    function connectWs() {
+      if (ws) ws.close();
+      const room = document.getElementById('roomInput').value.trim() || 'fiero-1';
+      const proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
+      ws = new WebSocket(`${proto}//${location.host}/ws?role=director&room=${encodeURIComponent(room)}`);
+      ws.onopen = () => {
+        document.getElementById('wsDot').className = 'dot on';
+        document.getElementById('wsText').textContent = 'Connected';
+      };
+      ws.onclose = () => {
+        document.getElementById('wsDot').className = 'dot';
+        document.getElementById('wsText').textContent = 'Disconnected';
+      };
+      ws.onmessage = (ev) => {
+        const msg = JSON.parse(ev.data);
+        if (msg.type === 'streamer_presence') {
+          document.getElementById('phoneDot').className = msg.online ? 'dot on' : 'dot';
+          document.getElementById('phoneText').textContent = msg.online ? 'Car Online' : 'Car Offline';
+        } else if (msg.type === 'stats') {
+          updateStats(msg.data);
+        } else if (msg.type === 'preview_frame') {
+          document.getElementById('previewImg').src = 'data:image/jpeg;base64,' + msg.jpegBase64;
+        } else if (msg.type === 'state_update') {
+          syncState(msg.data);
+        }
+      };
+    }
+
+    function sendCmd(obj) {
+      if (ws && ws.readyState === WebSocket.OPEN) {
+        ws.send(JSON.stringify(obj));
+      }
+    }
+
+    function updateStats(s) {
+      document.getElementById('stBitrate').textContent = `${s.bitrateKbps ?? 0} kbps`;
+      document.getElementById('stFps').textContent = `${s.fps ?? 0} fps`;
+      document.getElementById('stTemp').textContent = `${(s.tempC ?? 0).toFixed(1)} °C`;
+      document.getElementById('stBat').textContent = `${s.batteryPct ?? '--'} %`;
+      document.getElementById('stUsb1').textContent = s.usbCam1Connected ? 'ON' : 'OFF';
+      document.getElementById('stUsb2').textContent = s.usbCam2Connected ? 'ON' : 'OFF';
+      document.getElementById('stSpeed').textContent = `${Math.round(s.speedMph ?? 0)} mph`;
+      document.getElementById('stMcu').textContent = s.mcuConnected ? 'ON' : 'OFF';
+      document.getElementById('stTel').textContent = s.telemetryStatus ?? 'OFF';
+      isStreaming = Boolean(s.isStreaming);
+      isRecording = Boolean(s.isRecording);
+      document.getElementById('liveDot').className = isStreaming ? 'dot live' : 'dot';
+      document.getElementById('liveText').textContent = isStreaming ? 'LIVE' : 'IDLE';
+      document.getElementById('streamBtn').textContent = isStreaming ? 'Stop Stream' : 'Start Stream';
+      document.getElementById('streamBtn').className = isStreaming ? 'danger' : 'success';
+      document.getElementById('recordBtn').textContent = `Local Rec: ${isRecording ? 'ON' : 'OFF'}`;
+    }
+
+    function syncState(st) {
+      if (st.overlayUrl) document.getElementById('overlayUrl').value = st.overlayUrl;
+      if (st.layout) {
+        document.querySelectorAll('#layoutBtns button').forEach(b => {
+          b.classList.toggle('active', b.dataset.layout === st.layout);
+        });
+      }
+    }
+
+    function setLayout(layout) { sendCmd({ type: 'set_layout', layout }); }
+    function assignSlot(slot, cam) { sendCmd({ type: 'assign_slot', slot, cam }); }
+
+    function rotateCam(deg) {
+      const cam = document.getElementById('transformCam').value;
+      camTransforms[cam].rotation = (camTransforms[cam].rotation + deg) % 360;
+      sendCmd({ type: 'set_camera_transform', cam, ...camTransforms[cam] });
+    }
+    function flipCam(axis) {
+      const cam = document.getElementById('transformCam').value;
+      if (axis === 'H') camTransforms[cam].flipH = !camTransforms[cam].flipH;
+      if (axis === 'V') camTransforms[cam].flipV = !camTransforms[cam].flipV;
+      sendCmd({ type: 'set_camera_transform', cam, ...camTransforms[cam] });
+    }
+
+    function applyOverlay(visible) {
+      const url = document.getElementById('overlayUrl').value.trim();
+      const opacity = Number(document.getElementById('overlayOpacity').value) / 100;
+      sendCmd({ type: 'set_overlay', url, visible, opacity });
+    }
+    function updateOpacity(val) {
+      document.getElementById('opacityVal').textContent = `${val}%`;
+      sendCmd({ type: 'set_overlay', opacity: Number(val) / 100 });
+    }
+    function pushOverlayData() {
+      const raw = document.getElementById('overlayJson').value;
+      sendCmd({ type: 'push_overlay_data', json: raw });
+    }
+
+    function setAudio(patch) { sendCmd({ type: 'set_audio', ...patch }); }
+    function onAudioSlider() {
+      const rg = Number(document.getElementById('radGain').value);
+      const mg = Number(document.getElementById('micGain').value);
+      document.getElementById('radGainVal').textContent = `${rg}%`;
+      document.getElementById('micGainVal').textContent = `${mg}%`;
+      setAudio({ radioGain: rg / 100, micGain: mg / 100 });
+    }
+    function toggleMute(ch) {
+      if (ch === 'radio') {
+        radioMuted = !radioMuted;
+        document.getElementById('radMuteBtn').textContent = `Radio Mute: ${radioMuted ? 'ON' : 'OFF'}`;
+        setAudio({ radioMuted });
+      } else {
+        micMuted = !micMuted;
+        document.getElementById('micMuteBtn').textContent = `Mic Mute: ${micMuted ? 'ON' : 'OFF'}`;
+        setAudio({ micMuted });
+      }
+    }
+
+    function togglePreview() {
+      previewEnabled = !previewEnabled;
+      document.getElementById('previewToggleBtn').textContent = previewEnabled ? 'Disable Preview' : 'Enable 1 FPS Preview';
+      sendCmd({ type: 'set_preview', enabled: previewEnabled });
+    }
+    function toggleStream() { sendCmd({ type: 'set_stream', streaming: !isStreaming }); }
+    function toggleRecord() { sendCmd({ type: 'set_record', recording: !isRecording }); }
+
+    connectWs();
+  </script>
+</body>
+</html>

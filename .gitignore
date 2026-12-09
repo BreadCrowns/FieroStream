@@ -1,0 +1,15 @@
+# Node / Director Server
+director-server/node_modules/
+director-server/dist/
+
+# Android / Gradle
+android-streamer/.gradle/
+android-streamer/.kotlin/
+android-streamer/local.properties
+android-streamer/app/build/
+android-streamer/build/
+android-streamer/.idea/
+*.apk
+*.aab
+*.iml
+.DS_Store

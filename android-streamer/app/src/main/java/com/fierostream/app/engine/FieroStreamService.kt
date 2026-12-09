@@ -1,0 +1,359 @@
+package com.fierostream.app.engine
+
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.Service
+import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
+import android.os.BatteryManager
+import android.os.Binder
+import android.os.IBinder
+import android.os.PowerManager
+import android.view.Surface
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+import org.json.JSONObject
+import java.io.File
+
+class FieroStreamService : Service() {
+
+    inner class LocalBinder : Binder() {
+        fun getService(): FieroStreamService = this@FieroStreamService
+    }
+
+    private val binder = LocalBinder()
+    private val scope = CoroutineScope(Dispatchers.Main + Job())
+
+    private val _state = MutableStateFlow(AppStreamState())
+    val state: StateFlow<AppStreamState> = _state.asStateFlow()
+
+    private lateinit var compositor: GlCompositor
+    private lateinit var phoneCam: PhoneCameraSource
+    private lateinit var usbCams: DualUsbCameraManager
+    private lateinit var overlayRenderer: HtmlOverlayRenderer
+    private lateinit var audioMixer: WalkieAudioMixer
+    private lateinit var telemetryManager: TelemetryManager
+    private lateinit var rtmpStreamer: RtmpStreamer
+    private lateinit var directorClient: DirectorWsClient
+    private var wakeLock: PowerManager.WakeLock? = null
+
+    override fun onBind(intent: Intent?): IBinder = binder
+
+    override fun onCreate() {
+        super.onCreate()
+        startForegroundNotification()
+        acquireWakeLock()
+
+        val cfg = _state.value.config
+        compositor = GlCompositor(cfg.width, cfg.height, cfg.fps)
+        phoneCam = PhoneCameraSource(this)
+        usbCams = DualUsbCameraManager(this) { u1, u2 ->
+            updateState {
+                it.copy(stats = it.stats.copy(usbCam1Connected = u1, usbCam2Connected = u2))
+            }
+        }
+        overlayRenderer = HtmlOverlayRenderer(this, cfg.width, cfg.height)
+        audioMixer = WalkieAudioMixer(this)
+        telemetryManager = TelemetryManager(
+            context = this,
+            onTelemetryUpdate = { mph, lat, lon, gLat, gLon, mcuOk, mcuJson, sent, telStatus ->
+                updateState { st ->
+                    st.copy(
+                        stats = st.stats.copy(
+                            telemetryActive = st.telemetry.enabled,
+                            speedMph = mph,
+                            lat = lat,
+                            lon = lon,
+                            gForceLat = gLat,
+                            gForceLon = gLon,
+                            mcuConnected = mcuOk,
+                            mcuLastJson = mcuJson,
+                            telemetryPacketsSent = sent,
+                            telemetryStatus = telStatus
+                        )
+                    )
+                }
+            },
+            onOverlayData = { json ->
+                overlayRenderer.pushDirectorData(json)
+            }
+        )
+        rtmpStreamer = RtmpStreamer { status, bitrate, fps ->
+            updateState {
+                it.copy(
+                    stats = it.stats.copy(
+                        rtmpStatus = status,
+                        isStreaming = status == "LIVE",
+                        bitrateKbps = bitrate,
+                        fps = fps
+                    )
+                )
+            }
+        }
+        directorClient = DirectorWsClient(
+            onConnectionChanged = { connected ->
+                updateState { it.copy(stats = it.stats.copy(directorConnected = connected)) }
+                if (connected) directorClient.sendStateUpdate(_state.value)
+            },
+            onCommand = { cmd -> handleDirectorCommand(cmd) }
+        )
+
+        val encoderSurface = rtmpStreamer.startEncoders(cfg.width, cfg.height, cfg.fps, cfg.targetBitrateKbps)
+        compositor.setEncoderSurface(encoderSurface)
+        compositor.start { phoneSt, usb1St, usb2St, overlaySurf ->
+            phoneCam.start(phoneSt, _state.value.stats.phoneLens)
+            usbCams.start(usb1St, usb2St)
+            overlayRenderer.start(overlaySurf, _state.value.overlay.url)
+        }
+
+        audioMixer.start { pcm, len ->
+            rtmpStreamer.feedAudioPcm(pcm, len)
+        }
+
+        startTelemetryLoop()
+    }
+
+    fun setPreviewSurface(surface: Surface?) {
+        compositor.setPreviewSurface(surface)
+    }
+
+    fun setLayout(preset: LayoutPreset) {
+        updateState { it.copy(layout = preset) }
+        directorClient.sendStateUpdate(_state.value)
+    }
+
+    fun assignSlot(slot: String, cam: CameraSourceId) {
+        updateState { st ->
+            val nextSlots = when (slot) {
+                "main" -> st.slots.copy(main = cam)
+                "pip1" -> st.slots.copy(pip1 = cam)
+                "pip2" -> st.slots.copy(pip2 = cam)
+                else -> st.slots
+            }
+            st.copy(slots = nextSlots)
+        }
+    }
+
+    fun togglePhoneLens() {
+        val next = phoneCam.toggleLens()
+        updateState { it.copy(stats = it.stats.copy(phoneLens = next)) }
+    }
+
+    fun setCameraTransform(cam: CameraSourceId, transform: CameraTransform) {
+        updateState { st ->
+            val map = st.transforms.toMutableMap()
+            map[cam] = transform
+            st.copy(transforms = map)
+        }
+    }
+
+    fun updateOverlay(url: String? = null, visible: Boolean? = null, opacity: Float? = null) {
+        updateState { st ->
+            val nextOverlay = st.overlay.copy(
+                url = url ?: st.overlay.url,
+                visible = visible ?: st.overlay.visible,
+                opacity = opacity ?: st.overlay.opacity
+            )
+            if (url != null && url != st.overlay.url) {
+                overlayRenderer.loadUrl(url)
+            }
+            st.copy(overlay = nextOverlay)
+        }
+        directorClient.sendStateUpdate(_state.value)
+    }
+
+    fun updateAudioConfig(cfg: AudioMixConfig) {
+        audioMixer.updateConfig(cfg)
+        updateState { it.copy(audio = cfg) }
+    }
+
+    fun updateTelemetryConfig(cfg: TelemetryConfig) {
+        telemetryManager.updateConfig(cfg)
+        updateState {
+            it.copy(
+                telemetry = cfg,
+                stats = it.stats.copy(telemetryActive = cfg.enabled)
+            )
+        }
+    }
+
+    fun updateStreamConfig(cfg: StreamConfig) {
+        updateState { it.copy(config = cfg) }
+    }
+
+    fun connectDirector() {
+        val cfg = _state.value.config
+        directorClient.connect(cfg.directorWsUrl, cfg.directorRoom, cfg.directorToken)
+    }
+
+    fun startStreaming() {
+        val cfg = _state.value.config
+        if (cfg.streamKey.isBlank()) return
+        val fullUrl = cfg.rtmpUrl.trimEnd('/') + "/" + cfg.streamKey.trim()
+        rtmpStreamer.startRtmp(fullUrl, cfg.width, cfg.height, cfg.fps)
+    }
+
+    fun stopStreaming() {
+        rtmpStreamer.stopRtmp()
+    }
+
+    fun toggleRecording() {
+        val currently = _state.value.stats.isRecording
+        if (currently) {
+            rtmpStreamer.stopRecording()
+            updateState { it.copy(stats = it.stats.copy(isRecording = false)) }
+        } else {
+            val outFile = File(getExternalFilesDir(null), "fiero_${System.currentTimeMillis()}.mp4")
+            rtmpStreamer.startRecording(outFile)
+            updateState { it.copy(stats = it.stats.copy(isRecording = true)) }
+        }
+    }
+
+    private fun handleDirectorCommand(cmd: JSONObject) {
+        when (cmd.optString("type")) {
+            "set_layout" -> {
+                runCatching { LayoutPreset.valueOf(cmd.getString("layout")) }
+                    .onSuccess { setLayout(it) }
+            }
+            "assign_slot" -> {
+                val slot = cmd.optString("slot")
+                runCatching { CameraSourceId.valueOf(cmd.getString("cam")) }
+                    .onSuccess { assignSlot(slot, it) }
+            }
+            "toggle_phone_lens" -> togglePhoneLens()
+            "set_camera_transform" -> {
+                runCatching { CameraSourceId.valueOf(cmd.getString("cam")) }.onSuccess { cam ->
+                    val rot = cmd.optInt("rotation", 0)
+                    val fh = cmd.optBoolean("flipH", false)
+                    val fv = cmd.optBoolean("flipV", false)
+                    setCameraTransform(cam, CameraTransform(rot, fh, fv))
+                }
+            }
+            "set_overlay" -> {
+                val url = if (cmd.has("url")) cmd.optString("url") else null
+                val vis = if (cmd.has("visible")) cmd.optBoolean("visible") else null
+                val op = if (cmd.has("opacity")) cmd.optDouble("opacity").toFloat() else null
+                updateOverlay(url, vis, op)
+            }
+            "reload_overlay" -> overlayRenderer.reload()
+            "push_overlay_data" -> overlayRenderer.pushDirectorData(cmd.optString("json"))
+            "set_audio" -> {
+                val cur = _state.value.audio
+                val src = if (cmd.has("radioSource")) {
+                    runCatching { RadioInputSource.valueOf(cmd.getString("radioSource")) }.getOrDefault(cur.radioSource)
+                } else cur.radioSource
+                updateAudioConfig(
+                    cur.copy(
+                        radioSource = src,
+                        radioGain = if (cmd.has("radioGain")) cmd.optDouble("radioGain").toFloat() else cur.radioGain,
+                        radioMuted = if (cmd.has("radioMuted")) cmd.optBoolean("radioMuted") else cur.radioMuted,
+                        micGain = if (cmd.has("micGain")) cmd.optDouble("micGain").toFloat() else cur.micGain,
+                        micMuted = if (cmd.has("micMuted")) cmd.optBoolean("micMuted") else cur.micMuted
+                    )
+                )
+            }
+            "set_preview" -> {
+                val enabled = cmd.optBoolean("enabled", false)
+                compositor.setSnapshotCallback(enabled) { jpeg ->
+                    directorClient.sendPreviewFrame(jpeg)
+                }
+            }
+            "set_stream" -> {
+                if (cmd.optBoolean("streaming")) startStreaming() else stopStreaming()
+            }
+            "set_record" -> {
+                val want = cmd.optBoolean("recording")
+                if (want != _state.value.stats.isRecording) toggleRecording()
+            }
+            "set_telemetry" -> {
+                val cur = _state.value.telemetry
+                val mcuSrc = if (cmd.has("mcuSource")) {
+                    runCatching { McuInputSource.valueOf(cmd.getString("mcuSource")) }.getOrDefault(cur.mcuSource)
+                } else cur.mcuSource
+                updateTelemetryConfig(
+                    cur.copy(
+                        enabled = if (cmd.has("enabled")) cmd.optBoolean("enabled") else cur.enabled,
+                        cloudflareWorkerUrl = if (cmd.has("cloudflareWorkerUrl")) cmd.optString("cloudflareWorkerUrl") else cur.cloudflareWorkerUrl,
+                        mcuSource = mcuSrc
+                    )
+                )
+            }
+        }
+    }
+
+    private fun updateState(transform: (AppStreamState) -> AppStreamState) {
+        _state.update { current ->
+            val next = transform(current)
+            compositor.updateState(next)
+            next
+        }
+    }
+
+    private fun startTelemetryLoop() {
+        scope.launch(Dispatchers.Default) {
+            while (isActive) {
+                val batIntent = registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
+                val level = batIntent?.getIntExtra(BatteryManager.EXTRA_LEVEL, 100) ?: 100
+                val tempTenths = batIntent?.getIntExtra(BatteryManager.EXTRA_TEMPERATURE, 300) ?: 300
+
+                updateState { st ->
+                    st.copy(
+                        stats = st.stats.copy(
+                            batteryPct = level,
+                            tempC = tempTenths / 10f,
+                            radioActive = audioMixer.isRadioActive,
+                            radioVu = audioMixer.radioVu,
+                            micVu = audioMixer.micVu
+                        )
+                    )
+                }
+                directorClient.sendStats(_state.value.stats)
+                delay(1000)
+            }
+        }
+    }
+
+    private fun startForegroundNotification() {
+        val channelId = "fierostream_live"
+        val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        nm.createNotificationChannel(
+            NotificationChannel(channelId, "FieroStream Live", NotificationManager.IMPORTANCE_LOW)
+        )
+        val notification = Notification.Builder(this, channelId)
+            .setContentTitle("FieroStream Active")
+            .setContentText("3-Camera Compositor & Director Link Running")
+            .setSmallIcon(android.R.drawable.presence_video_online)
+            .build()
+        startForeground(101, notification)
+    }
+
+    private fun acquireWakeLock() {
+        val pm = getSystemService(Context.POWER_SERVICE) as PowerManager
+        wakeLock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "FieroStream::StreamLock").apply {
+            acquire(6 * 60 * 60 * 1000L)
+        }
+    }
+
+    override fun onDestroy() {
+        directorClient.disconnect()
+        telemetryManager.stop()
+        rtmpStreamer.release()
+        audioMixer.stop()
+        overlayRenderer.release()
+        usbCams.release()
+        phoneCam.release()
+        compositor.release()
+        wakeLock?.let { if (it.isHeld) it.release() }
+        super.onDestroy()
+    }
+}
