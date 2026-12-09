@@ -243,6 +243,16 @@
         <button id="micMuteBtn" onclick="toggleMute('mic')">Mic Mute: OFF</button>
       </div>
     </div>
+
+    <!-- Live Device Logs -->
+    <div class="card" style="grid-column: 1 / -1;">
+      <h2>Device Logs &amp; Crash Reports</h2>
+      <div class="btn-row">
+        <button onclick="loadLogs()">Refresh Logs</button>
+        <button onclick="document.getElementById('logBox').textContent = ''">Clear View</button>
+      </div>
+      <pre id="logBox" style="background:#010409;border:1px solid var(--border);border-radius:6px;padding:10px;max-height:240px;overflow:auto;font-size:12px;margin:0;white-space:pre-wrap;"></pre>
+    </div>
   </div>
 
   <script>
@@ -282,8 +292,27 @@
           document.getElementById('previewImg').src = 'data:image/jpeg;base64,' + msg.jpegBase64;
         } else if (msg.type === 'state_update') {
           syncState(msg.data);
+        } else if (msg.type === 'device_log' && msg.entry) {
+          appendLogLine(msg.entry);
         }
       };
+    }
+
+    function appendLogLine(e) {
+      const box = document.getElementById('logBox');
+      box.textContent += `[${e.iso ?? ''}] [${e.level}] ${e.tag}: ${e.message}\n`;
+      box.scrollTop = box.scrollHeight;
+    }
+
+    async function loadLogs() {
+      const res = await fetch('/api/logs');
+      const data = await res.json();
+      const box = document.getElementById('logBox');
+      box.textContent = '';
+      if (data.lastCrash) {
+        box.textContent += `=== LAST CRASH ===\n${data.lastCrash}\n==================\n`;
+      }
+      (data.entries || []).forEach(appendLogLine);
     }
 
     function sendCmd(obj) {
@@ -378,6 +407,7 @@
     function toggleRecord() { sendCmd({ type: 'set_record', recording: !isRecording }); }
 
     connectWs();
+    loadLogs();
   </script>
 </body>
 </html>

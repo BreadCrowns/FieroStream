@@ -77,7 +77,7 @@ data class StreamConfig(
     val height: Int = 1080,
     val fps: Int = 30,
     val targetBitrateKbps: Int = 4500,
-    val directorWsUrl: String = "ws://192.168.1.100:8080/ws",
+    val directorWsUrl: String = "ws://192.168.1.191:8080/ws",
     val directorRoom: String = "fiero-1",
     val directorToken: String = ""
 )

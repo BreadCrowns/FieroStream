@@ -1,4 +1,5 @@
 import express from 'express';
+import fs from 'fs';
 import http from 'http';
 import path from 'path';
 import { WebSocketServer, WebSocket } from 'ws';
@@ -39,7 +40,55 @@ function broadcastDirectors(room: RoomClients, payload: unknown) {
 }
 
 const app = express();
+app.use(express.json({ limit: '1mb' }));
 app.use(express.static(path.join(__dirname, '..', 'public')));
+
+const LOG_DIR = path.join(__dirname, '..', 'logs');
+const LOG_FILE = path.join(LOG_DIR, 'device-logs.jsonl');
+const CRASH_FILE = path.join(LOG_DIR, 'last-crash.txt');
+fs.mkdirSync(LOG_DIR, { recursive: true });
+
+app.post('/api/logs', (req, res) => {
+  const body = req.body ?? {};
+  const entries = Array.isArray(body.entries) ? body.entries : [body];
+  const roomId = String(body.room || 'fiero-1');
+  const room = rooms.get(roomId);
+
+  const lines: string[] = [];
+  for (const e of entries) {
+    const entry = {
+      ts: e.ts ?? Date.now(),
+      iso: new Date(e.ts ?? Date.now()).toISOString(),
+      level: String(e.level ?? 'INFO'),
+      tag: String(e.tag ?? 'App'),
+      message: String(e.message ?? ''),
+      device: String(body.device ?? e.device ?? 'pixel10')
+    };
+    lines.push(JSON.stringify(entry));
+    if (entry.level === 'CRASH') {
+      fs.writeFileSync(CRASH_FILE, `[${entry.iso}] ${entry.tag}\n${entry.message}\n`, 'utf8');
+    }
+    if (room) {
+      broadcastDirectors(room, { type: 'device_log', entry });
+    }
+  }
+  if (lines.length > 0) {
+    fs.appendFileSync(LOG_FILE, lines.join('\n') + '\n', 'utf8');
+  }
+  res.json({ ok: true, count: lines.length });
+});
+
+app.get('/api/logs', (_req, res) => {
+  let entries: unknown[] = [];
+  if (fs.existsSync(LOG_FILE)) {
+    const raw = fs.readFileSync(LOG_FILE, 'utf8').trim().split('\n').filter(Boolean);
+    entries = raw.slice(-200).map((line) => {
+      try { return JSON.parse(line); } catch { return { message: line }; }
+    });
+  }
+  const lastCrash = fs.existsSync(CRASH_FILE) ? fs.readFileSync(CRASH_FILE, 'utf8') : null;
+  res.json({ entries, lastCrash });
+});
 
 app.get('/health', (_req, res) => {
   res.json({ ok: true, rooms: rooms.size });

@@ -27,6 +27,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.sp
 import com.fierostream.app.engine.AppStreamState
 import com.fierostream.app.engine.FieroStreamService
+import com.fierostream.app.engine.RemoteLogReporter
 import java.io.File
 
 class MainActivity : ComponentActivity() {
@@ -60,9 +61,15 @@ class MainActivity : ComponentActivity() {
 
         val crashFile = File(filesDir, "last_crash.txt")
         val previousCrash = if (crashFile.exists()) crashFile.readText() else null
+        if (previousCrash != null) {
+            RemoteLogReporter.sendCrash(previousCrash)
+        }
+        RemoteLogReporter.i("MainActivity", "App launched (v0.1.2)")
         val prevHandler = Thread.getDefaultUncaughtExceptionHandler()
         Thread.setDefaultUncaughtExceptionHandler { thread, throwable ->
-            runCatching { crashFile.writeText(throwable.stackTraceToString()) }
+            val trace = throwable.stackTraceToString()
+            runCatching { crashFile.writeText(trace) }
+            runCatching { RemoteLogReporter.sendCrash(trace) }
             prevHandler?.uncaughtException(thread, throwable)
         }
 

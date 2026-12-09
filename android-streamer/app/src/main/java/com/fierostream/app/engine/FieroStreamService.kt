@@ -58,6 +58,7 @@ class FieroStreamService : Service() {
 
     override fun onCreate() {
         super.onCreate()
+        RemoteLogReporter.i("FieroStreamService", "onCreate starting")
         startForegroundNotification()
         acquireWakeLock()
 
@@ -201,6 +202,7 @@ class FieroStreamService : Service() {
     }
 
     fun updateStreamConfig(cfg: StreamConfig) {
+        RemoteLogReporter.updateFromDirectorWs(cfg.directorWsUrl, cfg.directorRoom)
         updateState { it.copy(config = cfg) }
     }
 
