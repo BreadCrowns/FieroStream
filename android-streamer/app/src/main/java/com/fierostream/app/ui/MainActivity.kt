@@ -34,11 +34,14 @@ import java.io.File
 class MainActivity : ComponentActivity() {
 
     private var streamService by mutableStateOf<FieroStreamService?>(null)
+    private var lastPreviewSurface: android.view.Surface? = null
 
     private val serviceConnection = object : ServiceConnection {
         override fun onServiceConnected(name: ComponentName?, service: IBinder?) {
             val binder = service as FieroStreamService.LocalBinder
-            streamService = binder.getService()
+            val svc = binder.getService()
+            streamService = svc
+            lastPreviewSurface?.let { svc.setPreviewSurface(it) }
         }
 
         override fun onServiceDisconnected(name: ComponentName?) {
@@ -148,7 +151,10 @@ class MainActivity : ComponentActivity() {
                         RemoteLogReporter.i("MainActivity", "Manual test ping from Pixel 10 Pro XL")
                         Thread { RemoteLogReporter.flush() }.start()
                     },
-                    onSurfaceAvailable = { svc?.setPreviewSurface(it) },
+                    onSurfaceAvailable = { surf ->
+                        lastPreviewSurface = surf
+                        svc?.setPreviewSurface(surf)
+                    },
                     onLayoutSelected = { svc?.setLayout(it) },
                     onTogglePhoneLens = { svc?.togglePhoneLens() },
                     onRadioSourceSelected = { src ->

@@ -61,25 +61,28 @@ class PhoneCameraSource(private val context: Context) {
         } ?: cameraManager.cameraIdList.firstOrNull() ?: return
 
         try {
+            RemoteLogReporter.i("PhoneCameraSource", "Opening cameraId=$cameraId lens=$lens")
             cameraManager.openCamera(cameraId, object : CameraDevice.StateCallback() {
                 override fun onOpened(camera: CameraDevice) {
+                    RemoteLogReporter.i("PhoneCameraSource", "Camera opened: ${camera.id}")
                     cameraDevice = camera
                     createSession(camera)
                 }
 
                 override fun onDisconnected(camera: CameraDevice) {
+                    RemoteLogReporter.w("PhoneCameraSource", "Camera disconnected")
                     camera.close()
                     if (cameraDevice == camera) cameraDevice = null
                 }
 
                 override fun onError(camera: CameraDevice, error: Int) {
-                    Log.e("PhoneCameraSource", "Camera error: $error")
+                    RemoteLogReporter.e("PhoneCameraSource", "Camera error: $error")
                     camera.close()
                     if (cameraDevice == camera) cameraDevice = null
                 }
             }, handler)
         } catch (e: Exception) {
-            Log.e("PhoneCameraSource", "Failed to open camera", e)
+            RemoteLogReporter.e("PhoneCameraSource", "Failed to open camera", e)
         }
     }
 
@@ -90,6 +93,7 @@ class PhoneCameraSource(private val context: Context) {
                 listOf(surface),
                 object : CameraCaptureSession.StateCallback() {
                     override fun onConfigured(session: CameraCaptureSession) {
+                        RemoteLogReporter.i("PhoneCameraSource", "CaptureSession configured")
                         captureSession = session
                         val req = camera.createCaptureRequest(CameraDevice.TEMPLATE_RECORD).apply {
                             addTarget(surface)
