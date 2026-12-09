@@ -1,5 +1,6 @@
 package com.fierostream.app.engine
 
+import android.Manifest
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
@@ -7,10 +8,16 @@ import android.app.Service
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
+import android.content.pm.PackageManager
+import android.content.pm.ServiceInfo
 import android.os.BatteryManager
 import android.os.Binder
+import android.os.Build
+import android.os.Handler
 import android.os.IBinder
+import android.os.Looper
 import android.os.PowerManager
+import android.util.Log
 import android.view.Surface
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -112,7 +119,13 @@ class FieroStreamService : Service() {
         compositor.setEncoderSurface(encoderSurface)
         compositor.start { phoneSt, usb1St, usb2St, overlaySurf ->
             phoneCam.start(phoneSt, _state.value.stats.phoneLens)
-            usbCams.start(usb1St, usb2St)
+            Handler(Looper.getMainLooper()).post {
+                try {
+                    usbCams.start(usb1St, usb2St)
+                } catch (e: Exception) {
+                    Log.e("FieroStreamService", "USB camera init failed", e)
+                }
+            }
             overlayRenderer.start(overlaySurf, _state.value.overlay.url)
         }
 
@@ -334,7 +347,23 @@ class FieroStreamService : Service() {
             .setContentText("3-Camera Compositor & Director Link Running")
             .setSmallIcon(android.R.drawable.presence_video_online)
             .build()
-        startForeground(101, notification)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            var fgsType = 0
+            if (checkSelfPermission(Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) {
+                fgsType = fgsType or ServiceInfo.FOREGROUND_SERVICE_TYPE_CAMERA
+            }
+            if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
+                fgsType = fgsType or ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE
+            }
+            if (checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED ||
+                checkSelfPermission(Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED
+            ) {
+                fgsType = fgsType or ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION
+            }
+            startForeground(101, notification, fgsType)
+        } else {
+            startForeground(101, notification)
+        }
     }
 
     private fun acquireWakeLock() {

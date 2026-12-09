@@ -12,14 +12,22 @@ import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.sp
 import com.fierostream.app.engine.AppStreamState
 import com.fierostream.app.engine.FieroStreamService
+import java.io.File
 
 class MainActivity : ComponentActivity() {
 
@@ -50,6 +58,14 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
 
+        val crashFile = File(filesDir, "last_crash.txt")
+        val previousCrash = if (crashFile.exists()) crashFile.readText() else null
+        val prevHandler = Thread.getDefaultUncaughtExceptionHandler()
+        Thread.setDefaultUncaughtExceptionHandler { thread, throwable ->
+            runCatching { crashFile.writeText(throwable.stackTraceToString()) }
+            prevHandler?.uncaughtException(thread, throwable)
+        }
+
         val perms = buildList {
             add(Manifest.permission.CAMERA)
             add(Manifest.permission.RECORD_AUDIO)
@@ -67,6 +83,7 @@ class MainActivity : ComponentActivity() {
 
         setContent {
             MaterialTheme(colorScheme = darkColorScheme()) {
+                var crashText by androidx.compose.runtime.remember { mutableStateOf(previousCrash) }
                 val svc = streamService
                 val state by (svc?.state?.collectAsState() ?: rememberDefaultState())
                 FieroStreamScreen(
@@ -89,6 +106,29 @@ class MainActivity : ComponentActivity() {
                     },
                     onConnectDirector = { svc?.connectDirector() }
                 )
+
+                if (crashText != null) {
+                    AlertDialog(
+                        onDismissRequest = {
+                            crashFile.delete()
+                            crashText = null
+                        },
+                        title = { Text("Previous Crash Log") },
+                        text = {
+                            Text(
+                                text = crashText ?: "",
+                                fontSize = 11.sp,
+                                modifier = Modifier.verticalScroll(rememberScrollState())
+                            )
+                        },
+                        confirmButton = {
+                            TextButton(onClick = {
+                                crashFile.delete()
+                                crashText = null
+                            }) { Text("Dismiss") }
+                        }
+                    )
+                }
             }
         }
     }
