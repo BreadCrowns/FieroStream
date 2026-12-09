@@ -53,12 +53,17 @@ class GlCompositor(
     private var uAlphaLoc = 0
     private var uTextureLoc = 0
 
-    private val texIds = IntArray(4)
-    private val surfaceTextures = arrayOfNulls<SurfaceTexture>(4)
-    private val inputSurfaces = arrayOfNulls<Surface>(4)
-    private val texMatrices = Array(4) { FloatArray(16).also { Matrix.setIdentityM(it, 0) } }
-    private val srcWidths = intArrayOf(1280, 1280, 1280, width)
-    private val srcHeights = intArrayOf(720, 720, 720, height)
+    companion object {
+        const val MAX_OVERLAYS = 3
+        private const val TOTAL_TEXTURES = 3 + MAX_OVERLAYS
+    }
+
+    private val texIds = IntArray(TOTAL_TEXTURES)
+    private val surfaceTextures = arrayOfNulls<SurfaceTexture>(TOTAL_TEXTURES)
+    private val inputSurfaces = arrayOfNulls<Surface>(TOTAL_TEXTURES)
+    private val texMatrices = Array(TOTAL_TEXTURES) { FloatArray(16).also { Matrix.setIdentityM(it, 0) } }
+    private val srcWidths = intArrayOf(1280, 1280, 1280, width, width, width)
+    private val srcHeights = intArrayOf(720, 720, 720, height, height, height)
     private var activeViewportW = width
     private var activeViewportH = height
 
@@ -82,7 +87,14 @@ class GlCompositor(
             )
         ).apply { position(0) }
 
-    fun start(onSurfacesReady: (phone: SurfaceTexture, usb1: SurfaceTexture, usb2: SurfaceTexture, overlaySurface: Surface) -> Unit) {
+    fun start(
+        onSurfacesReady: (
+            phone: SurfaceTexture,
+            usb1: SurfaceTexture,
+            usb2: SurfaceTexture,
+            overlaySurfaces: List<Surface>
+        ) -> Unit
+    ) {
         handler.post {
             initEgl()
             eglInitialized = true
@@ -95,7 +107,7 @@ class GlCompositor(
                 surfaceTextures[0]!!,
                 surfaceTextures[1]!!,
                 surfaceTextures[2]!!,
-                inputSurfaces[3]!!
+                (3 until TOTAL_TEXTURES).map { inputSurfaces[it]!! }
             )
             scheduleNextFrame()
         }
@@ -180,7 +192,7 @@ class GlCompositor(
 
     private fun renderFrame() {
         if (!EGL14.eglMakeCurrent(eglDisplay, pbufferSurface, pbufferSurface, eglContext)) return
-        for (i in 0..3) {
+        for (i in 0 until TOTAL_TEXTURES) {
             surfaceTextures[i]?.let { st ->
                 runCatching {
                     st.updateTexImage()
@@ -234,46 +246,62 @@ class GlCompositor(
         GLES20.glUseProgram(programId)
         GLES20.glDisable(GLES20.GL_BLEND)
 
-        val mainIdx = camIndex(state.slots.main)
-        val pip1Idx = camIndex(state.slots.pip1)
-        val pip2Idx = camIndex(state.slots.pip2)
-        val mode = state.scaleMode
+        val scene = state.activeScene
 
-        when (state.layout) {
-            LayoutPreset.FULLSCREEN -> {
-                drawLayer(mainIdx, state.transforms[state.slots.main], mode, -1f, -1f, 1f, 1f, 1f)
-            }
-            LayoutPreset.PIP_1 -> {
-                drawLayer(mainIdx, state.transforms[state.slots.main], mode, -1f, -1f, 1f, 1f, 1f)
-                drawLayer(pip1Idx, state.transforms[state.slots.pip1], mode, 0.36f, -0.92f, 0.94f, -0.34f, 1f)
-            }
-            LayoutPreset.PIP_2 -> {
-                drawLayer(mainIdx, state.transforms[state.slots.main], mode, -1f, -1f, 1f, 1f, 1f)
-                drawLayer(pip1Idx, state.transforms[state.slots.pip1], mode, 0.36f, -0.92f, 0.94f, -0.34f, 1f)
-                drawLayer(pip2Idx, state.transforms[state.slots.pip2], mode, -0.94f, -0.92f, -0.36f, -0.34f, 1f)
-            }
-            LayoutPreset.SPLIT_2 -> {
-                drawLayer(mainIdx, state.transforms[state.slots.main], mode, -1f, -1f, 0f, 1f, 1f)
-                drawLayer(pip1Idx, state.transforms[state.slots.pip1], mode, 0f, -1f, 1f, 1f, 1f)
-            }
-            LayoutPreset.GRID_3 -> {
-                drawLayer(mainIdx, state.transforms[state.slots.main], mode, -1f, -1f, 0.34f, 1f, 1f)
-                drawLayer(pip1Idx, state.transforms[state.slots.pip1], mode, 0.34f, 0f, 1f, 1f, 1f)
-                drawLayer(pip2Idx, state.transforms[state.slots.pip2], mode, 0.34f, -1f, 1f, 0f, 1f)
-            }
+        // 1. Render all visible camera layers in scene z-order
+        for (cam in scene.cameras) {
+            if (!cam.visible) continue
+            val left = cam.x * 2f - 1f
+            val right = (cam.x + cam.w) * 2f - 1f
+            val top = 1f - cam.y * 2f
+            val bottom = 1f - (cam.y + cam.h) * 2f
+            drawLayer(
+                texSlot = camIndex(cam.source),
+                rotationDeg = cam.rotationDeg,
+                flipH = cam.flipH,
+                flipV = cam.flipV,
+                scaleMode = cam.scaleMode,
+                left = left,
+                bottom = bottom,
+                right = right,
+                top = top,
+                alpha = 1f
+            )
         }
 
-        if (state.overlay.visible && state.overlay.opacity > 0.01f) {
+        // 2. Render HTML overlay layers LAST (topmost layer)
+        if (state.overlaysEnabled) {
             GLES20.glEnable(GLES20.GL_BLEND)
             GLES20.glBlendFunc(GLES20.GL_SRC_ALPHA, GLES20.GL_ONE_MINUS_SRC_ALPHA)
-            drawLayer(3, null, ScaleMode.FIT, -1f, -1f, 1f, 1f, state.overlay.opacity)
+            scene.overlays.take(MAX_OVERLAYS).forEachIndexed { idx, ov ->
+                if (ov.visible && ov.url.isNotBlank() && ov.opacity > 0.01f) {
+                    val left = ov.x * 2f - 1f
+                    val right = (ov.x + ov.w) * 2f - 1f
+                    val top = 1f - ov.y * 2f
+                    val bottom = 1f - (ov.y + ov.h) * 2f
+                    drawLayer(
+                        texSlot = 3 + idx,
+                        rotationDeg = 0,
+                        flipH = false,
+                        flipV = false,
+                        scaleMode = ScaleMode.FIT,
+                        left = left,
+                        bottom = bottom,
+                        right = right,
+                        top = top,
+                        alpha = ov.opacity
+                    )
+                }
+            }
             GLES20.glDisable(GLES20.GL_BLEND)
         }
     }
 
     private fun drawLayer(
         texSlot: Int,
-        transform: CameraTransform?,
+        rotationDeg: Int,
+        flipH: Boolean,
+        flipV: Boolean,
         scaleMode: ScaleMode,
         left: Float,
         bottom: Float,
@@ -281,7 +309,7 @@ class GlCompositor(
         top: Float,
         alpha: Float
     ) {
-        val rotDeg = transform?.rotationDeg ?: 0
+        val rotDeg = rotationDeg
         // Phone Camera2 SurfaceTexture at Rot 90deg is upright 16:9 in landscape
         val aspectRot = if (texSlot == 0) (rotDeg - 90 + 360) % 360 else rotDeg
         val swapped = (aspectRot % 180) != 0
@@ -333,8 +361,8 @@ class GlCompositor(
         if (rotDeg != 0) {
             Matrix.rotateM(uvOp, 0, -rotDeg.toFloat(), 0f, 0f, 1f)
         }
-        val fx = if (transform?.flipH == true) -1f else 1f
-        val fy = if (transform?.flipV == true) -1f else 1f
+        val fx = if (flipH) -1f else 1f
+        val fy = if (flipV) -1f else 1f
         if (fx != 1f || fy != 1f) {
             Matrix.scaleM(uvOp, 0, fx, fy, 1f)
         }
@@ -422,8 +450,8 @@ class GlCompositor(
     }
 
     private fun initTextures() {
-        GLES20.glGenTextures(4, texIds, 0)
-        for (i in 0..3) {
+        GLES20.glGenTextures(TOTAL_TEXTURES, texIds, 0)
+        for (i in 0 until TOTAL_TEXTURES) {
             GLES20.glBindTexture(GLES11Ext.GL_TEXTURE_EXTERNAL_OES, texIds[i])
             GLES20.glTexParameteri(GLES11Ext.GL_TEXTURE_EXTERNAL_OES, GLES20.GL_TEXTURE_MIN_FILTER, GLES20.GL_LINEAR)
             GLES20.glTexParameteri(GLES11Ext.GL_TEXTURE_EXTERNAL_OES, GLES20.GL_TEXTURE_MAG_FILTER, GLES20.GL_LINEAR)
@@ -431,7 +459,7 @@ class GlCompositor(
             GLES20.glTexParameteri(GLES11Ext.GL_TEXTURE_EXTERNAL_OES, GLES20.GL_TEXTURE_WRAP_T, GLES20.GL_CLAMP_TO_EDGE)
 
             val st = SurfaceTexture(texIds[i])
-            if (i == 3) {
+            if (i >= 3) {
                 st.setDefaultBufferSize(width, height)
             } else {
                 st.setDefaultBufferSize(1280, 720)

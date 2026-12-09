@@ -12,8 +12,8 @@ android {
         applicationId = "com.fierostream.app"
         minSdk = 29
         targetSdk = 35
-        versionCode = 16
-        versionName = "0.1.15"
+        versionCode = 17
+        versionName = "0.2.0"
 
         ndk {
             // Pixel 10 Pro XL is 64-bit arm64-v8a

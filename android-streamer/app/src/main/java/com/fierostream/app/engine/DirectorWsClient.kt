@@ -81,12 +81,14 @@ class DirectorWsClient(
     }
 
     fun sendStateUpdate(state: AppStreamState) {
+        val firstOv = state.activeScene.overlays.firstOrNull()
         val obj = JSONObject().apply {
             put("type", "state_update")
             put("data", JSONObject().apply {
-                put("layout", state.layout.name)
-                put("overlayUrl", state.overlay.url)
-                put("overlayVisible", state.overlay.visible)
+                put("layout", state.activeScene.name)
+                put("activeSceneId", state.activeSceneId)
+                put("overlayUrl", firstOv?.url ?: "")
+                put("overlayVisible", state.overlaysEnabled && (firstOv?.visible ?: false))
             })
         }
         webSocket?.send(obj.toString())

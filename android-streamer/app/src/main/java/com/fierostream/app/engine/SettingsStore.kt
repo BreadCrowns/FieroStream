@@ -1,6 +1,7 @@
 package com.fierostream.app.engine
 
 import android.content.Context
+import org.json.JSONArray
 import org.json.JSONObject
 
 class SettingsStore(context: Context) {
@@ -11,33 +12,31 @@ class SettingsStore(context: Context) {
         return try {
             val j = JSONObject(raw)
             val cfgJ = j.optJSONObject("config") ?: JSONObject()
-            val ovJ = j.optJSONObject("overlay") ?: JSONObject()
             val audJ = j.optJSONObject("audio") ?: JSONObject()
             val telJ = j.optJSONObject("telemetry") ?: JSONObject()
-            val trJ = j.optJSONObject("transforms") ?: JSONObject()
 
-            val transforms = mutableMapOf<CameraSourceId, CameraTransform>()
-            for (cam in CameraSourceId.entries) {
-                val cj = trJ.optJSONObject(cam.name)
-                val defRot = if (cam == CameraSourceId.PHONE) 90 else 0
-                transforms[cam] = CameraTransform(
-                    rotationDeg = cj?.optInt("rot", defRot) ?: defRot,
-                    flipH = cj?.optBoolean("flipH", false) ?: false,
-                    flipV = cj?.optBoolean("flipV", false) ?: false
-                )
+            val scenesArr = j.optJSONArray("scenes")
+            val scenes = if (scenesArr != null && scenesArr.length() > 0) {
+                (0 until scenesArr.length()).mapNotNull { idx ->
+                    parseScene(scenesArr.optJSONObject(idx))
+                }.ifEmpty { defaultScenes() }
+            } else {
+                // Migrate legacy single overlay URL into default scenes if present
+                val legacyUrl = j.optJSONObject("overlay")?.optString("url", "") ?: ""
+                defaultScenes().map { sc ->
+                    if (legacyUrl.isNotBlank() && sc.overlays.isNotEmpty()) {
+                        sc.copy(overlays = listOf(sc.overlays.first().copy(url = legacyUrl)))
+                    } else sc
+                }
             }
 
+            val activeId = j.optString("activeSceneId", scenes.first().id)
+            val overlaysEnabled = j.optBoolean("overlaysEnabled", true)
+
             AppStreamState(
-                layout = runCatching { LayoutPreset.valueOf(j.optString("layout", "PIP_1")) }
-                    .getOrDefault(LayoutPreset.PIP_1),
-                scaleMode = runCatching { ScaleMode.valueOf(j.optString("scaleMode", "FILL")) }
-                    .getOrDefault(ScaleMode.FILL),
-                transforms = transforms,
-                overlay = OverlayConfig(
-                    url = ovJ.optString("url", ""),
-                    visible = ovJ.optBoolean("visible", true),
-                    opacity = ovJ.optDouble("opacity", 1.0).toFloat()
-                ),
+                scenes = scenes,
+                activeSceneId = if (scenes.any { it.id == activeId }) activeId else scenes.first().id,
+                overlaysEnabled = overlaysEnabled,
                 audio = AudioMixConfig(
                     radioSource = runCatching {
                         RadioInputSource.valueOf(audJ.optString("radioSource", "NONE"))
@@ -49,7 +48,10 @@ class SettingsStore(context: Context) {
                 ),
                 telemetry = TelemetryConfig(
                     enabled = telJ.optBoolean("enabled", false),
-                    cloudflareWorkerUrl = telJ.optString("cloudflareWorkerUrl", ""),
+                    cloudflareWorkerUrl = telJ.optString(
+                        "cloudflareWorkerUrl",
+                        "https://race-telemetry-worker.bazarkoj.workers.dev/"
+                    ).ifBlank { "https://race-telemetry-worker.bazarkoj.workers.dev/" },
                     deviceId = telJ.optString("deviceId", "fiero-pixel10"),
                     mcuSource = runCatching {
                         McuInputSource.valueOf(telJ.optString("mcuSource", "NONE"))
@@ -69,26 +71,99 @@ class SettingsStore(context: Context) {
         }
     }
 
+    private fun parseScene(sj: JSONObject?): StreamScene? {
+        sj ?: return null
+        val camsArr = sj.optJSONArray("cameras") ?: JSONArray()
+        val cams = (0 until camsArr.length()).mapNotNull { i ->
+            val cj = camsArr.optJSONObject(i) ?: return@mapNotNull null
+            val src = runCatching { CameraSourceId.valueOf(cj.optString("source", "PHONE")) }
+                .getOrDefault(CameraSourceId.PHONE)
+            SceneCameraLayer(
+                id = cj.optString("id", "cam_$i"),
+                source = src,
+                x = cj.optDouble("x", 0.0).toFloat(),
+                y = cj.optDouble("y", 0.0).toFloat(),
+                w = cj.optDouble("w", 1.0).toFloat(),
+                h = cj.optDouble("h", 1.0).toFloat(),
+                scaleMode = runCatching { ScaleMode.valueOf(cj.optString("scaleMode", "FILL")) }
+                    .getOrDefault(ScaleMode.FILL),
+                rotationDeg = cj.optInt("rotationDeg", if (src == CameraSourceId.PHONE) 90 else 0),
+                flipH = cj.optBoolean("flipH", false),
+                flipV = cj.optBoolean("flipV", false),
+                visible = cj.optBoolean("visible", true)
+            )
+        }
+
+        val ovArr = sj.optJSONArray("overlays") ?: JSONArray()
+        val ovs = (0 until ovArr.length()).mapNotNull { i ->
+            val oj = ovArr.optJSONObject(i) ?: return@mapNotNull null
+            SceneOverlayLayer(
+                id = oj.optString("id", "ov_$i"),
+                name = oj.optString("name", "HTML Overlay"),
+                url = oj.optString("url", ""),
+                x = oj.optDouble("x", 0.0).toFloat(),
+                y = oj.optDouble("y", 0.0).toFloat(),
+                w = oj.optDouble("w", 1.0).toFloat(),
+                h = oj.optDouble("h", 1.0).toFloat(),
+                opacity = oj.optDouble("opacity", 1.0).toFloat(),
+                visible = oj.optBoolean("visible", true)
+            )
+        }
+
+        return StreamScene(
+            id = sj.optString("id", "scene"),
+            name = sj.optString("name", "Scene"),
+            cameras = cams,
+            overlays = ovs
+        )
+    }
+
     fun saveState(state: AppStreamState) {
         try {
-            val trJ = JSONObject()
-            state.transforms.forEach { (cam, tr) ->
-                trJ.put(cam.name, JSONObject().apply {
-                    put("rot", tr.rotationDeg)
-                    put("flipH", tr.flipH)
-                    put("flipV", tr.flipV)
+            val scenesArr = JSONArray()
+            state.scenes.forEach { sc ->
+                val camsArr = JSONArray()
+                sc.cameras.forEach { c ->
+                    camsArr.put(JSONObject().apply {
+                        put("id", c.id)
+                        put("source", c.source.name)
+                        put("x", c.x.toDouble())
+                        put("y", c.y.toDouble())
+                        put("w", c.w.toDouble())
+                        put("h", c.h.toDouble())
+                        put("scaleMode", c.scaleMode.name)
+                        put("rotationDeg", c.rotationDeg)
+                        put("flipH", c.flipH)
+                        put("flipV", c.flipV)
+                        put("visible", c.visible)
+                    })
+                }
+                val ovArr = JSONArray()
+                sc.overlays.forEach { o ->
+                    ovArr.put(JSONObject().apply {
+                        put("id", o.id)
+                        put("name", o.name)
+                        put("url", o.url)
+                        put("x", o.x.toDouble())
+                        put("y", o.y.toDouble())
+                        put("w", o.w.toDouble())
+                        put("h", o.h.toDouble())
+                        put("opacity", o.opacity.toDouble())
+                        put("visible", o.visible)
+                    })
+                }
+                scenesArr.put(JSONObject().apply {
+                    put("id", sc.id)
+                    put("name", sc.name)
+                    put("cameras", camsArr)
+                    put("overlays", ovArr)
                 })
             }
 
             val root = JSONObject().apply {
-                put("layout", state.layout.name)
-                put("scaleMode", state.scaleMode.name)
-                put("transforms", trJ)
-                put("overlay", JSONObject().apply {
-                    put("url", state.overlay.url)
-                    put("visible", state.overlay.visible)
-                    put("opacity", state.overlay.opacity.toDouble())
-                })
+                put("scenes", scenesArr)
+                put("activeSceneId", state.activeSceneId)
+                put("overlaysEnabled", state.overlaysEnabled)
                 put("audio", JSONObject().apply {
                     put("radioSource", state.audio.radioSource.name)
                     put("radioGain", state.audio.radioGain.toDouble())

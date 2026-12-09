@@ -11,7 +11,7 @@ import org.json.JSONObject
 import java.util.concurrent.atomic.AtomicBoolean
 
 /**
- * Composites an attached Window-hosted WebView onto the GL overlay Surface via lockHardwareCanvas().
+ * Composites up to 3 Window-hosted WebViews onto the GL overlay Surfaces via lockHardwareCanvas().
  */
 class HtmlOverlayRenderer(
     private val context: Context,
@@ -19,31 +19,19 @@ class HtmlOverlayRenderer(
     private val height: Int = 1080
 ) {
     private val mainHandler = Handler(Looper.getMainLooper())
-    @Volatile private var webView: WebView? = null
-    @Volatile private var targetSurface: Surface? = null
+    private val webViews = arrayOfNulls<WebView>(GlCompositor.MAX_OVERLAYS)
+    private var targetSurfaces: List<Surface> = emptyList()
     private val running = AtomicBoolean(false)
-    private var pendingUrl: String = ""
 
-    fun start(surface: Surface, initialUrl: String = "") {
-        targetSurface = surface
-        pendingUrl = initialUrl
+    fun start(surfaces: List<Surface>) {
+        targetSurfaces = surfaces
         running.set(true)
-        mainHandler.post {
-            if (initialUrl.isNotBlank()) {
-                webView?.loadUrl(initialUrl)
-            }
-            scheduleDrawLoop()
-        }
+        mainHandler.post { scheduleDrawLoop() }
     }
 
-    fun attachWebView(wv: WebView?) {
-        webView = wv
-        if (wv != null && pendingUrl.isNotBlank()) {
-            mainHandler.post {
-                if (wv.url != pendingUrl) {
-                    wv.loadUrl(pendingUrl)
-                }
-            }
+    fun attachWebView(slot: Int, wv: WebView?) {
+        if (slot in webViews.indices) {
+            webViews[slot] = wv
         }
     }
 
@@ -51,70 +39,51 @@ class HtmlOverlayRenderer(
         if (!running.get()) return
         mainHandler.postDelayed({
             if (!running.get()) return@postDelayed
-            drawWebViewToSurface()
+            drawAllToSurfaces()
             scheduleDrawLoop()
         }, 33L)
     }
 
-    private fun drawWebViewToSurface() {
-        val surface = targetSurface ?: return
-        val wv = webView ?: return
-        if (!surface.isValid || wv.width <= 0 || wv.height <= 0) return
-        try {
-            val canvas = surface.lockHardwareCanvas()
+    private fun drawAllToSurfaces() {
+        for (i in 0 until GlCompositor.MAX_OVERLAYS) {
+            val surface = targetSurfaces.getOrNull(i) ?: continue
+            val wv = webViews[i] ?: continue
+            if (!surface.isValid || wv.width <= 0 || wv.height <= 0) continue
             try {
-                canvas.drawColor(Color.TRANSPARENT, PorterDuff.Mode.CLEAR)
-                val sx = width.toFloat() / wv.width.toFloat()
-                val sy = height.toFloat() / wv.height.toFloat()
-                canvas.scale(sx, sy)
-                wv.draw(canvas)
-            } finally {
-                surface.unlockCanvasAndPost(canvas)
-            }
-        } catch (_: Exception) {
-        }
-    }
-
-    fun loadUrl(url: String) {
-        pendingUrl = url
-        mainHandler.post {
-            val wv = webView ?: return@post
-            if (url.isBlank()) {
-                wv.loadDataWithBaseURL(
-                    null,
-                    "<html><body style='margin:0;background:transparent;'></body></html>",
-                    "text/html",
-                    "utf-8",
-                    null
-                )
-            } else {
-                RemoteLogReporter.i("HtmlOverlayRenderer", "Loading URL: $url")
-                wv.loadUrl(url)
+                val canvas = surface.lockHardwareCanvas()
+                try {
+                    canvas.drawColor(Color.TRANSPARENT, PorterDuff.Mode.CLEAR)
+                    val sx = width.toFloat() / wv.width.toFloat()
+                    val sy = height.toFloat() / wv.height.toFloat()
+                    canvas.scale(sx, sy)
+                    wv.draw(canvas)
+                } finally {
+                    surface.unlockCanvasAndPost(canvas)
+                }
+            } catch (_: Exception) {
             }
         }
     }
 
-    fun reload() {
+    fun reloadAll() {
         mainHandler.post {
-            webView?.reload()
+            webViews.forEach { it?.reload() }
         }
     }
 
     fun pushDirectorData(jsonPayload: String) {
         mainHandler.post {
             val safe = JSONObject.quote(jsonPayload)
-            webView?.evaluateJavascript(
-                "if (window.onDirectorData) { window.onDirectorData(JSON.parse($safe)); }",
-                null
-            )
+            val script = "if (window.onDirectorData) { window.onDirectorData(JSON.parse($safe)); }"
+            webViews.forEach { it?.evaluateJavascript(script, null) }
         }
     }
 
     fun release() {
         running.set(false)
         mainHandler.post {
-            webView = null
-            targetSurface = null
+            for (i in webViews.indices) webViews[i] = null
+            targetSurfaces = emptyList()
         }
     }
 }

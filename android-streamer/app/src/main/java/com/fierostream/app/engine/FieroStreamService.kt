@@ -134,14 +134,14 @@ class FieroStreamService : Service() {
         val encoderSurface = rtmpStreamer.startEncoders(cfg.width, cfg.height, cfg.fps, cfg.targetBitrateKbps)
         RemoteLogReporter.step("FieroStreamService", "4. encoders started, starting compositor")
         compositor.setEncoderSurface(encoderSurface)
-        compositor.start { phoneSt, usb1St, usb2St, overlaySurf ->
+        compositor.start { phoneSt, usb1St, usb2St, overlaySurfaces ->
             RemoteLogReporter.step("FieroStreamService", "5. compositor surfaces ready")
             usb1SurfaceTex = usb1St
             usb2SurfaceTex = usb2St
             runCatching { phoneCam.start(phoneSt, _state.value.stats.phoneLens) }
                 .onFailure { RemoteLogReporter.e("FieroStreamService", "PhoneCam failed", it) }
             RemoteLogReporter.step("FieroStreamService", "6. phoneCam started")
-            runCatching { overlayRenderer.start(overlaySurf, _state.value.overlay.url) }
+            runCatching { overlayRenderer.start(overlaySurfaces) }
                 .onFailure { RemoteLogReporter.e("FieroStreamService", "Overlay failed", it) }
             RemoteLogReporter.step("FieroStreamService", "7. overlay started")
         }
@@ -181,57 +181,50 @@ class FieroStreamService : Service() {
         compositor.setPreviewSurface(surface)
     }
 
-    fun attachOverlayWebView(webView: android.webkit.WebView?) {
-        overlayRenderer.attachWebView(webView)
+    fun attachOverlayWebView(slot: Int, webView: android.webkit.WebView?) {
+        overlayRenderer.attachWebView(slot, webView)
     }
 
-    fun setLayout(preset: LayoutPreset) {
-        updateState { it.copy(layout = preset) }
+    fun selectScene(sceneId: String) {
+        updateState { st ->
+            if (st.scenes.any { it.id == sceneId }) st.copy(activeSceneId = sceneId) else st
+        }
         directorClient.sendStateUpdate(_state.value)
     }
 
-    fun setScaleMode(mode: ScaleMode) {
-        updateState { it.copy(scaleMode = mode) }
+    fun updateScene(updated: StreamScene) {
+        updateState { st ->
+            val nextScenes = st.scenes.map { if (it.id == updated.id) updated else it }
+            st.copy(scenes = nextScenes)
+        }
+        directorClient.sendStateUpdate(_state.value)
     }
 
-    fun assignSlot(slot: String, cam: CameraSourceId) {
+    fun addScene(newScene: StreamScene) {
         updateState { st ->
-            val nextSlots = when (slot) {
-                "main" -> st.slots.copy(main = cam)
-                "pip1" -> st.slots.copy(pip1 = cam)
-                "pip2" -> st.slots.copy(pip2 = cam)
-                else -> st.slots
-            }
-            st.copy(slots = nextSlots)
+            st.copy(scenes = st.scenes + newScene, activeSceneId = newScene.id)
         }
+        directorClient.sendStateUpdate(_state.value)
+    }
+
+    fun deleteScene(sceneId: String) {
+        updateState { st ->
+            if (st.scenes.size <= 1) return@updateState st
+            val remaining = st.scenes.filterNot { it.id == sceneId }
+            val nextActive = if (st.activeSceneId == sceneId) remaining.first().id else st.activeSceneId
+            st.copy(scenes = remaining, activeSceneId = nextActive)
+        }
+        directorClient.sendStateUpdate(_state.value)
+    }
+
+    fun setOverlaysEnabled(enabled: Boolean) {
+        updateState { it.copy(overlaysEnabled = enabled) }
+        directorClient.sendStateUpdate(_state.value)
     }
 
     fun togglePhoneLens() {
         val next = phoneCam.toggleLens()
         updateState { it.copy(stats = it.stats.copy(phoneLens = next)) }
-    }
-
-    fun setCameraTransform(cam: CameraSourceId, transform: CameraTransform) {
-        updateState { st ->
-            val map = st.transforms.toMutableMap()
-            map[cam] = transform
-            st.copy(transforms = map)
-        }
-    }
-
-    fun updateOverlay(url: String? = null, visible: Boolean? = null, opacity: Float? = null) {
-        updateState { st ->
-            val nextOverlay = st.overlay.copy(
-                url = url ?: st.overlay.url,
-                visible = visible ?: st.overlay.visible,
-                opacity = opacity ?: st.overlay.opacity
-            )
-            if (url != null && url != st.overlay.url) {
-                overlayRenderer.loadUrl(url)
-            }
-            st.copy(overlay = nextOverlay)
-        }
-        directorClient.sendStateUpdate(_state.value)
     }
 
     fun updateAudioConfig(cfg: AudioMixConfig) {
@@ -284,14 +277,19 @@ class FieroStreamService : Service() {
 
     private fun handleDirectorCommand(cmd: JSONObject) {
         when (cmd.optString("type")) {
-            "set_layout" -> {
-                runCatching { LayoutPreset.valueOf(cmd.getString("layout")) }
-                    .onSuccess { setLayout(it) }
+            "select_scene" -> {
+                val id = cmd.optString("sceneId")
+                if (id.isNotBlank()) selectScene(id)
             }
-            "assign_slot" -> {
-                val slot = cmd.optString("slot")
-                runCatching { CameraSourceId.valueOf(cmd.getString("cam")) }
-                    .onSuccess { assignSlot(slot, it) }
+            "set_layout" -> {
+                val targetName = when (cmd.optString("layout")) {
+                    "FULLSCREEN" -> "Fullscreen Phone"
+                    "PIP_1", "PIP_2" -> "Main + PiP"
+                    "SPLIT_2" -> "2-Up Split"
+                    "GRID_3" -> "3-Up Grid"
+                    else -> ""
+                }
+                _state.value.scenes.firstOrNull { it.name == targetName }?.let { selectScene(it.id) }
             }
             "toggle_phone_lens" -> togglePhoneLens()
             "set_camera_transform" -> {
@@ -299,16 +297,34 @@ class FieroStreamService : Service() {
                     val rot = cmd.optInt("rotation", 0)
                     val fh = cmd.optBoolean("flipH", false)
                     val fv = cmd.optBoolean("flipV", false)
-                    setCameraTransform(cam, CameraTransform(rot, fh, fv))
+                    val cur = _state.value.activeScene
+                    val updated = cur.copy(
+                        cameras = cur.cameras.map { layer ->
+                            if (layer.source == cam) layer.copy(rotationDeg = rot, flipH = fh, flipV = fv) else layer
+                        }
+                    )
+                    updateScene(updated)
                 }
             }
             "set_overlay" -> {
+                if (cmd.has("visible")) {
+                    setOverlaysEnabled(cmd.optBoolean("visible"))
+                }
                 val url = if (cmd.has("url")) cmd.optString("url") else null
-                val vis = if (cmd.has("visible")) cmd.optBoolean("visible") else null
                 val op = if (cmd.has("opacity")) cmd.optDouble("opacity").toFloat() else null
-                updateOverlay(url, vis, op)
+                if (url != null || op != null) {
+                    val cur = _state.value.activeScene
+                    val nextOverlays = if (cur.overlays.isEmpty() && url != null) {
+                        listOf(SceneOverlayLayer(url = url, opacity = op ?: 1f))
+                    } else {
+                        cur.overlays.mapIndexed { idx, ov ->
+                            if (idx == 0) ov.copy(url = url ?: ov.url, opacity = op ?: ov.opacity) else ov
+                        }
+                    }
+                    updateScene(cur.copy(overlays = nextOverlays))
+                }
             }
-            "reload_overlay" -> overlayRenderer.reload()
+            "reload_overlay" -> overlayRenderer.reloadAll()
             "push_overlay_data" -> overlayRenderer.pushDirectorData(cmd.optString("json"))
             "set_audio" -> {
                 val cur = _state.value.audio
@@ -359,12 +375,11 @@ class FieroStreamService : Service() {
             val next = transform(current)
             compositor.updateState(next)
             if (next.config != current.config ||
-                next.overlay != current.overlay ||
+                next.scenes != current.scenes ||
+                next.activeSceneId != current.activeSceneId ||
+                next.overlaysEnabled != current.overlaysEnabled ||
                 next.telemetry != current.telemetry ||
-                next.audio != current.audio ||
-                next.layout != current.layout ||
-                next.scaleMode != current.scaleMode ||
-                next.transforms != current.transforms
+                next.audio != current.audio
             ) {
                 settingsStore.saveState(next)
             }

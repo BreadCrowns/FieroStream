@@ -184,3 +184,24 @@
 {"ts":1796798152427,"iso":"2026-12-09T06:35:52.427Z","level":"INFO","tag":"DualUsbCameraManager","message":"Slot 0 startPreview called, opened=true","device":"Google Pixel 10 Pro XL (SDK 37)"}
 {"ts":1796798188104,"iso":"2026-12-09T06:36:28.104Z","level":"INFO","tag":"DualUsbCameraManager","message":"onDetach: /dev/bus/usb/001/004","device":"Google Pixel 10 Pro XL (SDK 37)"}
 {"ts":1796798314971,"iso":"2026-12-09T06:38:34.971Z","level":"WARN","tag":"PhoneCameraSource","message":"Camera disconnected","device":"Google Pixel 10 Pro XL (SDK 37)"}
+{"ts":1796799163662,"iso":"2026-12-09T06:52:43.662Z","level":"INFO","tag":"MainActivity","message":"App launched (v0.1.4)","device":"Google Pixel 10 Pro XL (SDK 37)"}
+{"ts":1796799163974,"iso":"2026-12-09T06:52:43.974Z","level":"INFO","tag":"MainActivity","message":"Permissions result: cam=true mic=true","device":"Google Pixel 10 Pro XL (SDK 37)"}
+{"ts":1796799167622,"iso":"2026-12-09T06:52:47.622Z","level":"STEP","tag":"FieroStreamService","message":"1. onCreate started","device":"Google Pixel 10 Pro XL (SDK 37)"}
+{"ts":1796799167642,"iso":"2026-12-09T06:52:47.642Z","level":"STEP","tag":"FieroStreamService","message":"2. startForeground ok","device":"Google Pixel 10 Pro XL (SDK 37)"}
+{"ts":1796799167666,"iso":"2026-12-09T06:52:47.666Z","level":"STEP","tag":"FieroStreamService","message":"3. starting encoders","device":"Google Pixel 10 Pro XL (SDK 37)"}
+{"ts":1796799167848,"iso":"2026-12-09T06:52:47.848Z","level":"STEP","tag":"FieroStreamService","message":"4. encoders started, starting compositor","device":"Google Pixel 10 Pro XL (SDK 37)"}
+{"ts":1796799167888,"iso":"2026-12-09T06:52:47.888Z","level":"STEP","tag":"FieroStreamService","message":"8. starting audioMixer","device":"Google Pixel 10 Pro XL (SDK 37)"}
+{"ts":1796799167894,"iso":"2026-12-09T06:52:47.894Z","level":"STEP","tag":"FieroStreamService","message":"5. compositor surfaces ready","device":"Google Pixel 10 Pro XL (SDK 37)"}
+{"ts":1796799167935,"iso":"2026-12-09T06:52:47.935Z","level":"INFO","tag":"PhoneCameraSource","message":"Opening cameraId=0 lens=BACK","device":"Google Pixel 10 Pro XL (SDK 37)"}
+{"ts":1796799167950,"iso":"2026-12-09T06:52:47.950Z","level":"STEP","tag":"FieroStreamService","message":"9. audioMixer started","device":"Google Pixel 10 Pro XL (SDK 37)"}
+{"ts":1796799167962,"iso":"2026-12-09T06:52:47.962Z","level":"STEP","tag":"FieroStreamService","message":"6. phoneCam started","device":"Google Pixel 10 Pro XL (SDK 37)"}
+{"ts":1796799167962,"iso":"2026-12-09T06:52:47.962Z","level":"STEP","tag":"FieroStreamService","message":"10. onCreate complete","device":"Google Pixel 10 Pro XL (SDK 37)"}
+{"ts":1796799167963,"iso":"2026-12-09T06:52:47.963Z","level":"INFO","tag":"PhoneCameraSource","message":"Camera opened: 0","device":"Google Pixel 10 Pro XL (SDK 37)"}
+{"ts":1796799167971,"iso":"2026-12-09T06:52:47.971Z","level":"STEP","tag":"FieroStreamService","message":"7. overlay started","device":"Google Pixel 10 Pro XL (SDK 37)"}
+{"ts":1796799168011,"iso":"2026-12-09T06:52:48.011Z","level":"INFO","tag":"PhoneCameraSource","message":"CaptureSession configured","device":"Google Pixel 10 Pro XL (SDK 37)"}
+{"ts":1796799168058,"iso":"2026-12-09T06:52:48.058Z","level":"INFO","tag":"RtmpStreamer","message":"Cached H264 SPS=23 PPS=8","device":"Google Pixel 10 Pro XL (SDK 37)"}
+{"ts":1796799168070,"iso":"2026-12-09T06:52:48.070Z","level":"INFO","tag":"OverlayWebView","message":"Updating URL: https://breadcrowns.github.io/race-telemetry/widget-gps-minimal.html?v=15","device":"Google Pixel 10 Pro XL (SDK 37)"}
+{"ts":1796799168141,"iso":"2026-12-09T06:52:48.141Z","level":"INFO","tag":"OverlayWebView","message":"Loaded: https://breadcrowns.github.io/race-telemetry/widget-gps-minimal.html?v=15","device":"Google Pixel 10 Pro XL (SDK 37)"}
+{"ts":1796799168414,"iso":"2026-12-09T06:52:48.414Z","level":"INFO","tag":"OverlayWebView","message":"Loaded: https://breadcrowns.github.io/race-telemetry/widget-gps-minimal.html?v=15","device":"Google Pixel 10 Pro XL (SDK 37)"}
+{"ts":1796799195755,"iso":"2026-12-09T06:53:15.755Z","level":"INFO","tag":"DualUsbCameraManager","message":"Starting discoveryHelper","device":"Google Pixel 10 Pro XL (SDK 37)"}
+{"ts":1796799195767,"iso":"2026-12-09T06:53:15.767Z","level":"INFO","tag":"DualUsbCameraManager","message":"Existing UVC devices: 0","device":"Google Pixel 10 Pro XL (SDK 37)"}

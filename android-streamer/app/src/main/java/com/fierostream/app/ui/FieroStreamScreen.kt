@@ -1,8 +1,15 @@
 package com.fierostream.app.ui
 
 import android.view.Surface
-import android.view.SurfaceHolder
-import android.view.SurfaceView
+import android.view.TextureView
+import android.view.View
+import android.webkit.ConsoleMessage
+import android.webkit.WebChromeClient
+import android.webkit.WebResourceError
+import android.webkit.WebResourceRequest
+import android.webkit.WebSettings
+import android.webkit.WebView
+import android.webkit.WebViewClient
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
@@ -13,12 +20,16 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import com.fierostream.app.engine.*
+import kotlin.math.roundToInt
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun FieroStreamScreen(
     state: AppStreamState,
@@ -27,20 +38,26 @@ fun FieroStreamScreen(
     onEnableUsbCams: () -> Unit = {},
     onTestLogServer: () -> Unit = {},
     onSurfaceAvailable: (Surface?) -> Unit,
-    onOverlayWebViewReady: (android.webkit.WebView?) -> Unit = {},
-    onLayoutSelected: (LayoutPreset) -> Unit,
-    onToggleScaleMode: () -> Unit = {},
+    onOverlayWebViewReady: (Int, WebView?) -> Unit = { _, _ -> },
+    onSelectScene: (String) -> Unit = {},
+    onUpdateScene: (StreamScene) -> Unit = {},
+    onAddScene: (StreamScene) -> Unit = {},
+    onDeleteScene: (String) -> Unit = {},
     onTogglePhoneLens: () -> Unit,
-    onRotatePhoneCam: () -> Unit = {},
     onRadioSourceSelected: (RadioInputSource) -> Unit,
     onToggleStream: () -> Unit,
     onToggleRecord: () -> Unit,
     onUpdateTelemetry: (TelemetryConfig) -> Unit,
-    onToggleOverlay: () -> Unit = {},
+    onToggleOverlays: () -> Unit = {},
     onSaveConfig: (StreamConfig, String, TelemetryConfig) -> Unit,
     onConnectDirector: () -> Unit
 ) {
     var showSettings by remember { mutableStateOf(false) }
+    var editingScene by remember { mutableStateOf(false) }
+    var selectedLayerId by remember { mutableStateOf<String?>(null) }
+    var sceneMenuExpanded by remember { mutableStateOf(false) }
+
+    val activeScene = state.activeScene
 
     Row(
         modifier = Modifier
@@ -49,7 +66,7 @@ fun FieroStreamScreen(
             .padding(10.dp),
         horizontalArrangement = Arrangement.spacedBy(10.dp)
     ) {
-        // Left: Live Composited Preview + Status Bar
+        // Left: Live 16:9 Composited Preview + Topmost HTML Overlays + Scene Editor Overlay
         Column(
             modifier = Modifier
                 .weight(1.65f)
@@ -80,19 +97,24 @@ fun FieroStreamScreen(
                 )
             }
 
-            Box(
+            BoxWithConstraints(
                 modifier = Modifier
                     .fillMaxWidth()
                     .aspectRatio(16f / 9f)
                     .background(Color.Black, RoundedCornerShape(8.dp)),
-                contentAlignment = Alignment.Center
+                contentAlignment = Alignment.TopStart
             ) {
+                val density = LocalDensity.current
+                val boxW = with(density) { maxWidth.toPx() }.coerceAtLeast(1f)
+                val boxH = with(density) { maxHeight.toPx() }.coerceAtLeast(1f)
+
+                // Camera Composite Surface (TextureView so WebViews render strictly on top)
                 AndroidView(
                     modifier = Modifier.fillMaxSize(),
                     factory = { ctx ->
-                        android.view.TextureView(ctx).apply {
+                        TextureView(ctx).apply {
                             isOpaque = true
-                            surfaceTextureListener = object : android.view.TextureView.SurfaceTextureListener {
+                            surfaceTextureListener = object : TextureView.SurfaceTextureListener {
                                 private var currentSurface: Surface? = null
 
                                 override fun onSurfaceTextureAvailable(
@@ -125,212 +147,270 @@ fun FieroStreamScreen(
                     }
                 )
 
-                // Transparent Window-hosted WebView for live HTML overlays (rendered in preview + RTMP)
-                AndroidView(
-                    modifier = Modifier.fillMaxSize(),
-                    factory = { ctx ->
-                        android.webkit.WebView(ctx).apply {
-                            setBackgroundColor(android.graphics.Color.TRANSPARENT)
-                            setLayerType(android.view.View.LAYER_TYPE_HARDWARE, null)
-                            settings.javaScriptEnabled = true
-                            settings.domStorageEnabled = true
-                            settings.useWideViewPort = true
-                            settings.loadWithOverviewMode = true
-                            settings.mixedContentMode = android.webkit.WebSettings.MIXED_CONTENT_ALWAYS_ALLOW
-                            settings.mediaPlaybackRequiresUserGesture = false
-                            webViewClient = object : android.webkit.WebViewClient() {
-                                override fun onPageFinished(view: android.webkit.WebView?, url: String?) {
-                                    com.fierostream.app.engine.RemoteLogReporter.i("OverlayWebView", "Loaded: $url")
-                                }
-                                override fun onReceivedError(
-                                    view: android.webkit.WebView?,
-                                    request: android.webkit.WebResourceRequest?,
-                                    error: android.webkit.WebResourceError?
-                                ) {
-                                    if (request?.isForMainFrame == true) {
-                                        com.fierostream.app.engine.RemoteLogReporter.w(
-                                            "OverlayWebView",
-                                            "Load error ${error?.errorCode}: ${error?.description} (${request.url})"
-                                        )
+                // Topmost HTML Overlay WebViews (up to MAX_OVERLAYS slots, positioned & scaled per layer)
+                for (slotIdx in 0 until GlCompositor.MAX_OVERLAYS) {
+                    val ov = activeScene.overlays.getOrNull(slotIdx)
+                    val isVis = state.overlaysEnabled && ov != null && ov.visible && ov.url.isNotBlank()
+                    val ovX = ((ov?.x ?: 0f) * boxW).roundToInt()
+                    val ovY = ((ov?.y ?: 0f) * boxH).roundToInt()
+                    val ovW = with(density) { ((ov?.w ?: 1f) * boxW).toDp() }
+                    val ovH = with(density) { ((ov?.h ?: 1f) * boxH).toDp() }
+
+                    AndroidView(
+                        modifier = Modifier
+                            .offset { IntOffset(ovX, ovY) }
+                            .size(ovW, ovH),
+                        factory = { ctx ->
+                            WebView(ctx).apply {
+                                setBackgroundColor(android.graphics.Color.TRANSPARENT)
+                                setLayerType(View.LAYER_TYPE_SOFTWARE, null)
+                                settings.javaScriptEnabled = true
+                                settings.domStorageEnabled = true
+                                settings.mixedContentMode = WebSettings.MIXED_CONTENT_ALWAYS_ALLOW
+                                settings.mediaPlaybackRequiresUserGesture = false
+                                webChromeClient = object : WebChromeClient() {
+                                    override fun onConsoleMessage(cm: ConsoleMessage?): Boolean {
+                                        if (cm?.messageLevel() == ConsoleMessage.MessageLevel.ERROR) {
+                                            RemoteLogReporter.w("OverlayJS[$slotIdx]", "${cm.message()} (L${cm.lineNumber()})")
+                                        }
+                                        return true
                                     }
                                 }
+                                webViewClient = object : WebViewClient() {
+                                    override fun onPageFinished(view: WebView?, url: String?) {
+                                        RemoteLogReporter.i("OverlayWebView[$slotIdx]", "Loaded: $url")
+                                    }
+
+                                    override fun onReceivedError(
+                                        view: WebView?,
+                                        request: WebResourceRequest?,
+                                        error: WebResourceError?
+                                    ) {
+                                        if (request?.isForMainFrame == true) {
+                                            RemoteLogReporter.w(
+                                                "OverlayWebView[$slotIdx]",
+                                                "Load err ${error?.errorCode}: ${error?.description}"
+                                            )
+                                        }
+                                    }
+                                }
+                                onOverlayWebViewReady(slotIdx, this)
                             }
-                            if (state.overlay.url.isNotBlank()) {
-                                tag = state.overlay.url
-                                loadUrl(state.overlay.url)
+                        },
+                        update = { wv ->
+                            val url = ov?.url?.trim() ?: ""
+                            if (url.isNotBlank() && wv.tag != url) {
+                                wv.tag = url
+                                RemoteLogReporter.i("OverlayWebView[$slotIdx]", "Loading: $url")
+                                wv.loadUrl(url)
                             }
-                            onOverlayWebViewReady(this)
+                            wv.visibility = if (isVis) View.VISIBLE else View.INVISIBLE
+                            wv.alpha = ov?.opacity ?: 1f
                         }
-                    },
-                    update = { wv ->
-                        val url = state.overlay.url.trim()
-                        if (url.isNotBlank() && wv.tag != url) {
-                            wv.tag = url
-                            com.fierostream.app.engine.RemoteLogReporter.i("OverlayWebView", "Updating URL: $url")
-                            wv.loadUrl(url)
-                        }
-                        wv.visibility = if (state.overlay.visible && url.isNotBlank()) {
-                            android.view.View.VISIBLE
-                        } else {
-                            android.view.View.INVISIBLE
-                        }
-                        wv.alpha = state.overlay.opacity
-                    }
-                )
+                    )
+                }
+
+                // Interactive Scene Editor Drag & Resize Overlay
+                if (editingScene) {
+                    SceneCanvasEditorOverlay(
+                        scene = activeScene,
+                        selectedLayerId = selectedLayerId,
+                        onSelectLayer = { selectedLayerId = it },
+                        onUpdateScene = onUpdateScene
+                    )
+                }
             }
         }
 
-        // Right: Cockpit Controls
-        Column(
-            modifier = Modifier
-                .weight(1f)
-                .fillMaxHeight()
-                .background(Color(0xFF161B22), RoundedCornerShape(8.dp))
-                .padding(12.dp)
-                .verticalScroll(rememberScrollState()),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
-        ) {
-            Text("FieroStream", fontWeight = FontWeight.Bold, fontSize = 18.sp, color = Color.White)
+        // Right: Either Scene Editor Inspector OR Main Cockpit Controls
+        if (editingScene) {
+            SceneEditorInspector(
+                state = state,
+                selectedLayerId = selectedLayerId,
+                onSelectLayer = { selectedLayerId = it },
+                onUpdateScene = onUpdateScene,
+                onAddScene = onAddScene,
+                onDeleteScene = onDeleteScene,
+                onDone = { editingScene = false },
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxHeight()
+            )
+        } else {
+            Column(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxHeight()
+                    .background(Color(0xFF161B22), RoundedCornerShape(8.dp))
+                    .padding(12.dp)
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Text("FieroStream", fontWeight = FontWeight.Bold, fontSize = 18.sp, color = Color.White)
 
-            if (!engineRunning) {
-                Button(
-                    onClick = onStartEngine,
-                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF1F6FEB)),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Text("Start Camera & Audio Engine")
-                }
-            } else {
-                Button(
-                    onClick = onEnableUsbCams,
-                    enabled = !state.stats.usbEnabled,
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = if (state.stats.usbEnabled) Color(0xFF238636) else Color(0xFF21262D),
-                        disabledContainerColor = Color(0xFF238636).copy(alpha = 0.25f),
-                        disabledContentColor = Color(0xFF3FB950)
-                    ),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Text(
-                        if (state.stats.usbEnabled) "USB Cameras Enabled ✓" else "Enable USB Cameras (UVC)"
-                    )
-                }
-            }
-
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Button(
-                    onClick = onToggleStream,
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = if (state.stats.isStreaming) Color(0xFFF85149) else Color(0xFF238636)
-                    ),
-                    modifier = Modifier.weight(1f)
-                ) {
-                    Text(if (state.stats.isStreaming) "STOP" else "GO LIVE")
-                }
-                OutlinedButton(
-                    onClick = onToggleRecord,
-                    modifier = Modifier.weight(1f)
-                ) {
-                    Text(if (state.stats.isRecording) "REC ON" else "REC OFF")
-                }
-            }
-
-            Text("Layout", color = Color(0xFF8B949E), fontSize = 12.sp)
-            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                listOf(
-                    LayoutPreset.FULLSCREEN to "1x",
-                    LayoutPreset.PIP_1 to "PiP1",
-                    LayoutPreset.PIP_2 to "PiP2",
-                    LayoutPreset.SPLIT_2 to "Split",
-                    LayoutPreset.GRID_3 to "3-Up"
-                ).forEach { (preset, label) ->
-                    FilterChip(
-                        selected = state.layout == preset,
-                        onClick = { onLayoutSelected(preset) },
-                        label = { Text(label, fontSize = 11.sp) }
-                    )
-                }
-            }
-
-            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                OutlinedButton(onClick = onTogglePhoneLens, modifier = Modifier.weight(1f)) {
-                    Text("Cam: ${state.stats.phoneLens.name}", fontSize = 11.sp)
-                }
-                OutlinedButton(onClick = onRotatePhoneCam, modifier = Modifier.weight(1f)) {
-                    val deg = state.transforms[CameraSourceId.PHONE]?.rotationDeg ?: 0
-                    Text("Rot: ${deg}°", fontSize = 11.sp)
-                }
-                OutlinedButton(onClick = onToggleScaleMode, modifier = Modifier.weight(1f)) {
-                    Text(state.scaleMode.name, fontSize = 11.sp)
-                }
-            }
-
-            Text("Walkie Radio Audio", color = Color(0xFF8B949E), fontSize = 12.sp)
-            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                listOf(
-                    RadioInputSource.NONE to "Off",
-                    RadioInputSource.BLUETOOTH_SCO to "BT SCO",
-                    RadioInputSource.USB_AUDIO to "USB Audio"
-                ).forEach { (src, label) ->
-                    FilterChip(
-                        selected = state.audio.radioSource == src,
-                        onClick = { onRadioSourceSelected(src) },
-                        label = { Text(label, fontSize = 11.sp) }
-                    )
-                }
-            }
-
-            Text("Sensor Telemetry & Instrument MCU", color = Color(0xFF8B949E), fontSize = 12.sp)
-            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                FilterChip(
-                    selected = state.telemetry.enabled,
-                    onClick = { onUpdateTelemetry(state.telemetry.copy(enabled = !state.telemetry.enabled)) },
-                    label = {
+                if (!engineRunning) {
+                    Button(
+                        onClick = onStartEngine,
+                        colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF1F6FEB)),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text("Start Camera & Audio Engine")
+                    }
+                } else {
+                    Button(
+                        onClick = onEnableUsbCams,
+                        enabled = !state.stats.usbEnabled,
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = if (state.stats.usbEnabled) Color(0xFF238636) else Color(0xFF21262D),
+                            disabledContainerColor = Color(0xFF238636).copy(alpha = 0.25f),
+                            disabledContentColor = Color(0xFF3FB950)
+                        ),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
                         Text(
-                            if (state.telemetry.enabled) "Telemetry ON (${state.stats.telemetryStatus})" else "Telemetry OFF",
-                            fontSize = 11.sp
+                            if (state.stats.usbEnabled) "USB Cameras Enabled ✓" else "Enable USB Cameras (UVC)"
                         )
                     }
-                )
-                FilterChip(
-                    selected = state.overlay.visible,
-                    onClick = onToggleOverlay,
-                    label = {
-                        Text(
-                            if (state.overlay.visible) "Overlay ON" else "Overlay OFF",
-                            fontSize = 11.sp
-                        )
+                }
+
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Button(
+                        onClick = onToggleStream,
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = if (state.stats.isStreaming) Color(0xFFF85149) else Color(0xFF238636)
+                        ),
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Text(if (state.stats.isStreaming) "STOP" else "GO LIVE")
                     }
-                )
-            }
-            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                listOf(
-                    McuInputSource.NONE to "No MCU",
-                    McuInputSource.USB_SERIAL to "USB Serial",
-                    McuInputSource.BLUETOOTH_SPP to "BT SPP"
-                ).forEach { (src, label) ->
+                    OutlinedButton(
+                        onClick = onToggleRecord,
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Text(if (state.stats.isRecording) "REC ON" else "REC OFF")
+                    }
+                }
+
+                // Real-time Scene Dropdown + Edit Scene button
+                Text("Active Scene", color = Color(0xFF8B949E), fontSize = 12.sp)
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    ExposedDropdownMenuBox(
+                        expanded = sceneMenuExpanded,
+                        onExpandedChange = { sceneMenuExpanded = !sceneMenuExpanded },
+                        modifier = Modifier.weight(1.4f)
+                    ) {
+                        OutlinedTextField(
+                            value = activeScene.name,
+                            onValueChange = {},
+                            readOnly = true,
+                            singleLine = true,
+                            trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = sceneMenuExpanded) },
+                            modifier = Modifier
+                                .menuAnchor(MenuAnchorType.PrimaryNotEditable)
+                                .fillMaxWidth()
+                        )
+                        ExposedDropdownMenu(
+                            expanded = sceneMenuExpanded,
+                            onDismissRequest = { sceneMenuExpanded = false }
+                        ) {
+                            state.scenes.forEach { sc ->
+                                DropdownMenuItem(
+                                    text = { Text(sc.name) },
+                                    onClick = {
+                                        onSelectScene(sc.id)
+                                        sceneMenuExpanded = false
+                                    }
+                                )
+                            }
+                        }
+                    }
+
+                    Button(
+                        onClick = { editingScene = true },
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Text("Edit Scene", fontSize = 12.sp)
+                    }
+                }
+
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    OutlinedButton(onClick = onTogglePhoneLens, modifier = Modifier.weight(1f)) {
+                        Text("Cam: ${state.stats.phoneLens.name}", fontSize = 11.sp)
+                    }
                     FilterChip(
-                        selected = state.telemetry.mcuSource == src,
-                        onClick = { onUpdateTelemetry(state.telemetry.copy(mcuSource = src)) },
-                        label = { Text(label, fontSize = 11.sp) }
+                        selected = state.overlaysEnabled,
+                        onClick = onToggleOverlays,
+                        label = {
+                            Text(
+                                if (state.overlaysEnabled) "Overlay ON" else "Overlay OFF",
+                                fontSize = 11.sp
+                            )
+                        },
+                        modifier = Modifier.weight(1f)
                     )
                 }
-            }
 
-            Button(onClick = { showSettings = true }, modifier = Modifier.fillMaxWidth()) {
-                Text("Stream Key, Overlay & Telemetry")
-            }
+                Text("Walkie Radio Audio", color = Color(0xFF8B949E), fontSize = 12.sp)
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    listOf(
+                        RadioInputSource.NONE to "Off",
+                        RadioInputSource.BLUETOOTH_SCO to "BT SCO",
+                        RadioInputSource.USB_AUDIO to "USB Audio"
+                    ).forEach { (src, label) ->
+                        FilterChip(
+                            selected = state.audio.radioSource == src,
+                            onClick = { onRadioSourceSelected(src) },
+                            label = { Text(label, fontSize = 11.sp) }
+                        )
+                    }
+                }
 
-            OutlinedButton(onClick = onTestLogServer, modifier = Modifier.fillMaxWidth()) {
-                Text("Send Test Log to Laptop")
+                Text("Sensor Telemetry & Instrument MCU", color = Color(0xFF8B949E), fontSize = 12.sp)
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    FilterChip(
+                        selected = state.telemetry.enabled,
+                        onClick = { onUpdateTelemetry(state.telemetry.copy(enabled = !state.telemetry.enabled)) },
+                        label = {
+                            Text(
+                                if (state.telemetry.enabled) "Telemetry ON (${state.stats.telemetryStatus})" else "Telemetry OFF",
+                                fontSize = 11.sp
+                            )
+                        }
+                    )
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    listOf(
+                        McuInputSource.NONE to "No MCU",
+                        McuInputSource.USB_SERIAL to "USB Serial",
+                        McuInputSource.BLUETOOTH_SPP to "BT SPP"
+                    ).forEach { (src, label) ->
+                        FilterChip(
+                            selected = state.telemetry.mcuSource == src,
+                            onClick = { onUpdateTelemetry(state.telemetry.copy(mcuSource = src)) },
+                            label = { Text(label, fontSize = 11.sp) }
+                        )
+                    }
+                }
+
+                Button(onClick = { showSettings = true }, modifier = Modifier.fillMaxWidth()) {
+                    Text("Stream Key, Overlay & Telemetry")
+                }
+
+                OutlinedButton(onClick = onTestLogServer, modifier = Modifier.fillMaxWidth()) {
+                    Text("Send Test Log to Laptop")
+                }
             }
         }
     }
 
     if (showSettings) {
+        val currentOvUrl = activeScene.overlays.firstOrNull()?.url ?: ""
         SettingsDialog(
             config = state.config,
-            overlayUrl = state.overlay.url,
+            overlayUrl = currentOvUrl,
             telemetry = state.telemetry,
             onDismiss = { showSettings = false },
             onSave = { cfg, url, telCfg ->
@@ -402,7 +482,7 @@ private fun SettingsDialog(
                 OutlinedTextField(
                     value = htmlUrl,
                     onValueChange = { htmlUrl = it },
-                    label = { Text("HTML Overlay URL") },
+                    label = { Text("Primary HTML Overlay URL") },
                     singleLine = true
                 )
                 OutlinedTextField(

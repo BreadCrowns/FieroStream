@@ -1,5 +1,7 @@
 package com.fierostream.app.engine
 
+import java.util.UUID
+
 enum class CameraSourceId {
     PHONE,
     USB_1,
@@ -9,14 +11,6 @@ enum class CameraSourceId {
 enum class PhoneLens {
     BACK,
     FRONT
-}
-
-enum class LayoutPreset {
-    FULLSCREEN,
-    PIP_1,
-    PIP_2,
-    SPLIT_2,
-    GRID_3
 }
 
 enum class ScaleMode {
@@ -36,6 +30,88 @@ enum class McuInputSource {
     BLUETOOTH_SPP
 }
 
+data class SceneCameraLayer(
+    val id: String = UUID.randomUUID().toString().take(8),
+    val source: CameraSourceId = CameraSourceId.PHONE,
+    val x: Float = 0f,
+    val y: Float = 0f,
+    val w: Float = 1f,
+    val h: Float = 1f,
+    val scaleMode: ScaleMode = ScaleMode.FILL,
+    val rotationDeg: Int = if (source == CameraSourceId.PHONE) 90 else 0,
+    val flipH: Boolean = false,
+    val flipV: Boolean = false,
+    val visible: Boolean = true
+)
+
+data class SceneOverlayLayer(
+    val id: String = UUID.randomUUID().toString().take(8),
+    val name: String = "HTML Overlay",
+    val url: String = "",
+    val x: Float = 0f,
+    val y: Float = 0f,
+    val w: Float = 1f,
+    val h: Float = 1f,
+    val opacity: Float = 1.0f,
+    val visible: Boolean = true
+)
+
+data class StreamScene(
+    val id: String = UUID.randomUUID().toString().take(8),
+    val name: String = "Scene 1",
+    val cameras: List<SceneCameraLayer> = listOf(
+        SceneCameraLayer(id = "cam_main", source = CameraSourceId.PHONE, x = 0f, y = 0f, w = 1f, h = 1f, rotationDeg = 90)
+    ),
+    val overlays: List<SceneOverlayLayer> = emptyList()
+)
+
+fun defaultScenes(): List<StreamScene> = listOf(
+    StreamScene(
+        id = "scene_pip",
+        name = "Main + PiP",
+        cameras = listOf(
+            SceneCameraLayer(id = "c1", source = CameraSourceId.PHONE, x = 0f, y = 0f, w = 1f, h = 1f, rotationDeg = 90),
+            SceneCameraLayer(id = "c2", source = CameraSourceId.USB_1, x = 0.68f, y = 0.66f, w = 0.29f, h = 0.29f, rotationDeg = 0)
+        ),
+        overlays = listOf(
+            SceneOverlayLayer(id = "ov1", name = "HUD Overlay", url = "", x = 0f, y = 0f, w = 1f, h = 1f)
+        )
+    ),
+    StreamScene(
+        id = "scene_full",
+        name = "Fullscreen Phone",
+        cameras = listOf(
+            SceneCameraLayer(id = "c1", source = CameraSourceId.PHONE, x = 0f, y = 0f, w = 1f, h = 1f, rotationDeg = 90)
+        ),
+        overlays = listOf(
+            SceneOverlayLayer(id = "ov1", name = "HUD Overlay", url = "", x = 0f, y = 0f, w = 1f, h = 1f)
+        )
+    ),
+    StreamScene(
+        id = "scene_split",
+        name = "2-Up Split",
+        cameras = listOf(
+            SceneCameraLayer(id = "c1", source = CameraSourceId.PHONE, x = 0f, y = 0f, w = 0.5f, h = 1f, rotationDeg = 90),
+            SceneCameraLayer(id = "c2", source = CameraSourceId.USB_1, x = 0.5f, y = 0f, w = 0.5f, h = 1f, rotationDeg = 0)
+        ),
+        overlays = listOf(
+            SceneOverlayLayer(id = "ov1", name = "HUD Overlay", url = "", x = 0f, y = 0f, w = 1f, h = 1f)
+        )
+    ),
+    StreamScene(
+        id = "scene_grid3",
+        name = "3-Up Grid",
+        cameras = listOf(
+            SceneCameraLayer(id = "c1", source = CameraSourceId.PHONE, x = 0f, y = 0f, w = 0.67f, h = 1f, rotationDeg = 90),
+            SceneCameraLayer(id = "c2", source = CameraSourceId.USB_1, x = 0.67f, y = 0f, w = 0.33f, h = 0.5f, rotationDeg = 0),
+            SceneCameraLayer(id = "c3", source = CameraSourceId.USB_2, x = 0.67f, y = 0.5f, w = 0.33f, h = 0.5f, rotationDeg = 0)
+        ),
+        overlays = listOf(
+            SceneOverlayLayer(id = "ov1", name = "HUD Overlay", url = "", x = 0f, y = 0f, w = 1f, h = 1f)
+        )
+    )
+)
+
 data class TelemetryConfig(
     val enabled: Boolean = false,
     val cloudflareWorkerUrl: String = "https://race-telemetry-worker.bazarkoj.workers.dev/",
@@ -46,24 +122,6 @@ data class TelemetryConfig(
     val mcuSource: McuInputSource = McuInputSource.NONE,
     val mcuBtDeviceName: String = "ESP32-Fiero",
     val mcuBaudRate: Int = 115200
-)
-
-data class CameraTransform(
-    val rotationDeg: Int = 0,
-    val flipH: Boolean = false,
-    val flipV: Boolean = false
-)
-
-data class SlotAssignment(
-    val main: CameraSourceId = CameraSourceId.PHONE,
-    val pip1: CameraSourceId = CameraSourceId.USB_1,
-    val pip2: CameraSourceId = CameraSourceId.USB_2
-)
-
-data class OverlayConfig(
-    val url: String = "",
-    val visible: Boolean = true,
-    val opacity: Float = 1.0f
 )
 
 data class AudioMixConfig(
@@ -117,17 +175,14 @@ data class StreamStats(
 )
 
 data class AppStreamState(
-    val layout: LayoutPreset = LayoutPreset.PIP_1,
-    val scaleMode: ScaleMode = ScaleMode.FILL,
-    val slots: SlotAssignment = SlotAssignment(),
-    val transforms: Map<CameraSourceId, CameraTransform> = mapOf(
-        CameraSourceId.PHONE to CameraTransform(rotationDeg = 90),
-        CameraSourceId.USB_1 to CameraTransform(),
-        CameraSourceId.USB_2 to CameraTransform()
-    ),
-    val overlay: OverlayConfig = OverlayConfig(),
+    val scenes: List<StreamScene> = defaultScenes(),
+    val activeSceneId: String = "scene_pip",
+    val overlaysEnabled: Boolean = true,
     val audio: AudioMixConfig = AudioMixConfig(),
     val telemetry: TelemetryConfig = TelemetryConfig(),
     val config: StreamConfig = StreamConfig(),
     val stats: StreamStats = StreamStats()
-)
+) {
+    val activeScene: StreamScene
+        get() = scenes.firstOrNull { it.id == activeSceneId } ?: scenes.first()
+}

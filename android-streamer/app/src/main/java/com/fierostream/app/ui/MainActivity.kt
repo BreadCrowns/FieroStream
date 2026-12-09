@@ -35,7 +35,7 @@ class MainActivity : ComponentActivity() {
 
     private var streamService by mutableStateOf<FieroStreamService?>(null)
     private var lastPreviewSurface: android.view.Surface? = null
-    private var lastOverlayWebView: android.webkit.WebView? = null
+    private val lastOverlayWebViews = arrayOfNulls<android.webkit.WebView>(com.fierostream.app.engine.GlCompositor.MAX_OVERLAYS)
 
     private val serviceConnection = object : ServiceConnection {
         override fun onServiceConnected(name: ComponentName?, service: IBinder?) {
@@ -43,7 +43,9 @@ class MainActivity : ComponentActivity() {
             val svc = binder.getService()
             streamService = svc
             lastPreviewSurface?.let { svc.setPreviewSurface(it) }
-            lastOverlayWebView?.let { svc.attachOverlayWebView(it) }
+            lastOverlayWebViews.forEachIndexed { idx, wv ->
+                if (wv != null) svc.attachOverlayWebView(idx, wv)
+            }
         }
 
         override fun onServiceDisconnected(name: ComponentName?) {
@@ -159,28 +161,15 @@ class MainActivity : ComponentActivity() {
                         lastPreviewSurface = surf
                         svc?.setPreviewSurface(surf)
                     },
-                    onOverlayWebViewReady = { wv ->
-                        lastOverlayWebView = wv
-                        svc?.attachOverlayWebView(wv)
+                    onOverlayWebViewReady = { slot, wv ->
+                        if (slot in lastOverlayWebViews.indices) lastOverlayWebViews[slot] = wv
+                        svc?.attachOverlayWebView(slot, wv)
                     },
-                    onLayoutSelected = { svc?.setLayout(it) },
-                    onToggleScaleMode = {
-                        val next = if (state.scaleMode == com.fierostream.app.engine.ScaleMode.FILL) {
-                            com.fierostream.app.engine.ScaleMode.FIT
-                        } else {
-                            com.fierostream.app.engine.ScaleMode.FILL
-                        }
-                        svc?.setScaleMode(next)
-                    },
+                    onSelectScene = { svc?.selectScene(it) },
+                    onUpdateScene = { svc?.updateScene(it) },
+                    onAddScene = { svc?.addScene(it) },
+                    onDeleteScene = { svc?.deleteScene(it) },
                     onTogglePhoneLens = { svc?.togglePhoneLens() },
-                    onRotatePhoneCam = {
-                        val cur = state.transforms[com.fierostream.app.engine.CameraSourceId.PHONE]
-                            ?: com.fierostream.app.engine.CameraTransform()
-                        svc?.setCameraTransform(
-                            com.fierostream.app.engine.CameraSourceId.PHONE,
-                            cur.copy(rotationDeg = (cur.rotationDeg + 90) % 360)
-                        )
-                    },
                     onRadioSourceSelected = { src ->
                         svc?.updateAudioConfig(state.audio.copy(radioSource = src))
                     },
@@ -189,12 +178,20 @@ class MainActivity : ComponentActivity() {
                     },
                     onToggleRecord = { svc?.toggleRecording() },
                     onUpdateTelemetry = { telCfg -> svc?.updateTelemetryConfig(telCfg) },
-                    onToggleOverlay = {
-                        svc?.updateOverlay(visible = !state.overlay.visible)
+                    onToggleOverlays = {
+                        svc?.setOverlaysEnabled(!state.overlaysEnabled)
                     },
                     onSaveConfig = { cfg, overlayUrl, telCfg ->
                         svc?.updateStreamConfig(cfg)
-                        svc?.updateOverlay(url = overlayUrl)
+                        val cur = state.activeScene
+                        val nextOverlays = if (cur.overlays.isEmpty() && overlayUrl.isNotBlank()) {
+                            listOf(com.fierostream.app.engine.SceneOverlayLayer(url = overlayUrl))
+                        } else {
+                            cur.overlays.mapIndexed { idx, ov ->
+                                if (idx == 0) ov.copy(url = overlayUrl) else ov
+                            }
+                        }
+                        svc?.updateScene(cur.copy(overlays = nextOverlays))
                         svc?.updateTelemetryConfig(telCfg)
                     },
                     onConnectDirector = { svc?.connectDirector() }
