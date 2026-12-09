@@ -49,11 +49,10 @@ class MainActivity : ComponentActivity() {
     private val permissionLauncher = registerForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions()
     ) { granted ->
-        if (granted[Manifest.permission.CAMERA] == true &&
-            granted[Manifest.permission.RECORD_AUDIO] == true
-        ) {
-            startAndBindService()
-        }
+        RemoteLogReporter.i(
+            "MainActivity",
+            "Permissions result: cam=${granted[Manifest.permission.CAMERA]} mic=${granted[Manifest.permission.RECORD_AUDIO]}"
+        )
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -142,6 +141,12 @@ class MainActivity : ComponentActivity() {
                 val state by (svc?.state?.collectAsState() ?: rememberDefaultState())
                 FieroStreamScreen(
                     state = state,
+                    engineRunning = svc != null,
+                    onStartEngine = { startAndBindService() },
+                    onTestLogServer = {
+                        RemoteLogReporter.i("MainActivity", "Manual test ping from Pixel 10 Pro XL")
+                        Thread { RemoteLogReporter.flush() }.start()
+                    },
                     onSurfaceAvailable = { svc?.setPreviewSurface(it) },
                     onLayoutSelected = { svc?.setLayout(it) },
                     onTogglePhoneLens = { svc?.togglePhoneLens() },

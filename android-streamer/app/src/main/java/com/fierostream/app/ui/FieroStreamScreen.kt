@@ -22,6 +22,9 @@ import com.fierostream.app.engine.*
 @Composable
 fun FieroStreamScreen(
     state: AppStreamState,
+    engineRunning: Boolean = false,
+    onStartEngine: () -> Unit = {},
+    onTestLogServer: () -> Unit = {},
     onSurfaceAvailable: (Surface?) -> Unit,
     onLayoutSelected: (LayoutPreset) -> Unit,
     onTogglePhoneLens: () -> Unit,
@@ -117,6 +120,16 @@ fun FieroStreamScreen(
         ) {
             Text("FieroStream", fontWeight = FontWeight.Bold, fontSize = 18.sp, color = Color.White)
 
+            if (!engineRunning) {
+                Button(
+                    onClick = onStartEngine,
+                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF1F6FEB)),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text("Start Camera & Audio Engine")
+                }
+            }
+
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Button(
                     onClick = onToggleStream,
@@ -203,6 +216,10 @@ fun FieroStreamScreen(
 
             Button(onClick = { showSettings = true }, modifier = Modifier.fillMaxWidth()) {
                 Text("Stream Key, Overlay & Telemetry")
+            }
+
+            OutlinedButton(onClick = onTestLogServer, modifier = Modifier.fillMaxWidth()) {
+                Text("Send Test Log to Laptop")
             }
         }
     }
