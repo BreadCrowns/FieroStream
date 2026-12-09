@@ -11,6 +11,8 @@ import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -49,15 +51,32 @@ fun FieroStreamScreen(
     onToggleRecord: () -> Unit,
     onUpdateTelemetry: (TelemetryConfig) -> Unit,
     onToggleOverlays: () -> Unit = {},
-    onSaveConfig: (StreamConfig, String, TelemetryConfig) -> Unit,
+    onUpdateAutoDirector: (AutoDirectorConfig) -> Unit = {},
+    onResumeAutoDirector: () -> Unit = {},
+    onSetCurtain: (Boolean) -> Unit = {},
+    onSaveConfig: (StreamConfig, String, TelemetryConfig, AutoDirectorConfig, ResilienceConfig) -> Unit,
     onConnectDirector: () -> Unit
 ) {
     var showSettings by remember { mutableStateOf(false) }
+    var showChecklist by remember { mutableStateOf(false) }
     var editingScene by remember { mutableStateOf(false) }
     var selectedLayerId by remember { mutableStateOf<String?>(null) }
     var sceneMenuExpanded by remember { mutableStateOf(false) }
+    var lastTouchMs by remember { mutableLongStateOf(System.currentTimeMillis()) }
 
     val activeScene = state.activeScene
+
+    // Auto-activate Track Curtain 15s after GO LIVE when enabled
+    LaunchedEffect(state.stats.isStreaming, state.resilience.trackCurtainEnabled, lastTouchMs) {
+        if (state.stats.isStreaming && state.resilience.trackCurtainEnabled && !editingScene) {
+            kotlinx.coroutines.delay(15_000L)
+            onSetCurtain(true)
+        } else if (!state.stats.isStreaming && state.stats.curtainActive) {
+            onSetCurtain(false)
+        }
+    }
+
+    Box(modifier = Modifier.fillMaxSize()) {
 
     Row(
         modifier = Modifier
@@ -89,11 +108,16 @@ fun FieroStreamScreen(
                 StatusBadge("RADIO", state.stats.radioActive)
                 StatusBadge("TEL", state.stats.telemetryActive)
                 StatusBadge("MCU", state.stats.mcuConnected)
+                StatusBadge(
+                    text = state.stats.thermalLevel,
+                    active = state.stats.thermalLevel != "OK",
+                    activeColor = if (state.stats.thermalLevel == "CRIT") Color(0xFFF85149) else Color(0xFFD29922)
+                )
                 Spacer(Modifier.weight(1f))
                 Text(
-                    "${state.stats.speedMph.toInt()} mph | ${state.stats.fps} fps | ${state.stats.tempC.toInt()}°C | ${state.stats.batteryPct}%",
+                    "${state.stats.speedMph.toInt()} mph | ${state.stats.fps} fps | ${state.stats.tempC.toInt()}°C | ${state.stats.batteryPct}% (${state.stats.chargeCurrentMa}mA)",
                     color = Color(0xFF8B949E),
-                    fontSize = 12.sp
+                    fontSize = 11.sp
                 )
             }
 
@@ -399,11 +423,82 @@ fun FieroStreamScreen(
                     Text("Stream Key, Overlay & Telemetry")
                 }
 
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    FilterChip(
+                        selected = state.autoDirector.enabled,
+                        onClick = {
+                            onUpdateAutoDirector(state.autoDirector.copy(enabled = !state.autoDirector.enabled, manualLock = false, overrideUntilMs = 0L))
+                        },
+                        label = { Text("Auto: ${state.stats.autoDirectorStatus}", fontSize = 10.sp) },
+                        modifier = Modifier.weight(1f)
+                    )
+                    if (state.stats.autoDirectorStatus.startsWith("PAUSED") || state.stats.autoDirectorStatus == "MANUAL") {
+                        OutlinedButton(onClick = onResumeAutoDirector) {
+                            Text("Resume", fontSize = 10.sp)
+                        }
+                    }
+                }
+
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    OutlinedButton(onClick = { showChecklist = true }, modifier = Modifier.weight(1f)) {
+                        Text("Pre-Flight", fontSize = 11.sp)
+                    }
+                    OutlinedButton(
+                        onClick = {
+                            lastTouchMs = System.currentTimeMillis()
+                            onSetCurtain(true)
+                        },
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Text("Dim Curtain", fontSize = 11.sp)
+                    }
+                }
+
                 OutlinedButton(onClick = onTestLogServer, modifier = Modifier.fillMaxWidth()) {
                     Text("Send Test Log to Laptop")
                 }
             }
         }
+    }
+
+    // OLED-black Track Curtain (pauses preview GPU + dims screen; tap anywhere to wake)
+    if (state.stats.curtainActive) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(Color.Black)
+                .clickable(
+                    interactionSource = remember { MutableInteractionSource() },
+                    indication = null
+                ) {
+                    lastTouchMs = System.currentTimeMillis()
+                    onSetCurtain(false)
+                },
+            contentAlignment = Alignment.Center
+        ) {
+            Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    if (state.stats.isStreaming) "LIVE • ${state.stats.bitrateKbps} kbps • ${state.stats.fps} fps" else "TRACK ECO MODE",
+                    color = if (state.stats.isStreaming) Color(0xFFF85149).copy(alpha = 0.7f) else Color(0xFF8B949E),
+                    fontSize = 16.sp,
+                    fontWeight = FontWeight.Bold
+                )
+                Text(
+                    "${state.stats.tempC.toInt()}°C (${state.stats.thermalLevel})  |  ${state.stats.batteryPct}% (${state.stats.chargeCurrentMa}mA)  |  Auto: ${state.stats.autoDirectorStatus}",
+                    color = Color(0xFF484F58),
+                    fontSize = 12.sp
+                )
+                Text("Tap anywhere to wake controls", color = Color(0xFF30363D), fontSize = 11.sp)
+            }
+        }
+    }
+    } // outer Box
+
+    if (showChecklist) {
+        PreFlightChecklistDialog(
+            state = state,
+            onDismiss = { showChecklist = false }
+        )
     }
 
     if (showSettings) {
@@ -412,9 +507,12 @@ fun FieroStreamScreen(
             config = state.config,
             overlayUrl = currentOvUrl,
             telemetry = state.telemetry,
+            autoDirector = state.autoDirector,
+            resilience = state.resilience,
+            scenes = state.scenes,
             onDismiss = { showSettings = false },
-            onSave = { cfg, url, telCfg ->
-                onSaveConfig(cfg, url, telCfg)
+            onSave = { cfg, url, telCfg, adCfg, resCfg ->
+                onSaveConfig(cfg, url, telCfg, adCfg, resCfg)
                 onConnectDirector()
                 showSettings = false
             }
@@ -443,12 +541,63 @@ private fun StatusBadge(
 }
 
 @Composable
+private fun PreFlightChecklistDialog(
+    state: AppStreamState,
+    onDismiss: () -> Unit
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Pit-Out Pre-Flight Checklist") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                ChecklistRow("YouTube Stream Key Set", state.config.streamKey.isNotBlank())
+                ChecklistRow("USB-C PD Hub Plugged (${state.stats.chargeCurrentMa} mA)", state.stats.isPlugged)
+                ChecklistRow("USB Cam 1 Connected", state.stats.usbCam1Connected)
+                ChecklistRow("USB Cam 2 Connected", state.stats.usbCam2Connected)
+                ChecklistRow("Walkie Radio Input Active", state.stats.radioActive)
+                ChecklistRow("Cloudflare Telemetry (${state.stats.telemetryStatus})", state.stats.telemetryActive)
+                ChecklistRow("Pit-Wall Director Linked", state.stats.directorConnected)
+                Text(
+                    "Tip: Enable Pixel 'Limit to 80%' in Android Battery Settings for cooler bypass charging, and enable Do Not Disturb before rolling out.",
+                    color = Color(0xFF8B949E),
+                    fontSize = 11.sp,
+                    modifier = Modifier.padding(top = 6.dp)
+                )
+            }
+        },
+        confirmButton = {
+            Button(onClick = onDismiss) { Text("Ready") }
+        }
+    )
+}
+
+@Composable
+private fun ChecklistRow(label: String, ok: Boolean) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(label, fontSize = 12.sp)
+        Text(
+            if (ok) "OK" else "CHECK",
+            color = if (ok) Color(0xFF3FB950) else Color(0xFFD29922),
+            fontWeight = FontWeight.Bold,
+            fontSize = 11.sp
+        )
+    }
+}
+
+@Composable
 private fun SettingsDialog(
     config: StreamConfig,
     overlayUrl: String,
     telemetry: TelemetryConfig,
+    autoDirector: AutoDirectorConfig,
+    resilience: ResilienceConfig,
+    scenes: List<StreamScene>,
     onDismiss: () -> Unit,
-    onSave: (StreamConfig, String, TelemetryConfig) -> Unit
+    onSave: (StreamConfig, String, TelemetryConfig, AutoDirectorConfig, ResilienceConfig) -> Unit
 ) {
     var streamKey by remember { mutableStateOf(config.streamKey) }
     var rtmpUrl by remember { mutableStateOf(config.rtmpUrl) }
@@ -458,6 +607,7 @@ private fun SettingsDialog(
     var workerUrl by remember { mutableStateOf(telemetry.cloudflareWorkerUrl) }
     var deviceId by remember { mutableStateOf(telemetry.deviceId) }
     var btMcuName by remember { mutableStateOf(telemetry.mcuBtDeviceName) }
+    var curtainOn by remember { mutableStateOf(resilience.trackCurtainEnabled) }
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -515,6 +665,10 @@ private fun SettingsDialog(
                     label = { Text("MCU Bluetooth Device Name") },
                     singleLine = true
                 )
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Checkbox(checked = curtainOn, onCheckedChange = { curtainOn = it })
+                    Text("Auto-Dim Track Curtain (15s after GO LIVE)", fontSize = 12.sp)
+                }
             }
         },
         confirmButton = {
@@ -531,7 +685,9 @@ private fun SettingsDialog(
                         cloudflareWorkerUrl = workerUrl,
                         deviceId = deviceId,
                         mcuBtDeviceName = btMcuName
-                    )
+                    ),
+                    autoDirector,
+                    resilience.copy(trackCurtainEnabled = curtainOn)
                 )
             }) {
                 Text("Save & Connect")

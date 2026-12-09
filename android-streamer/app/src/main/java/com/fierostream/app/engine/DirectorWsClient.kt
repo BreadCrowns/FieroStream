@@ -75,6 +75,10 @@ class DirectorWsClient(
                 put("mcuConnected", stats.mcuConnected)
                 put("telemetryStatus", stats.telemetryStatus)
                 put("telemetryPacketsSent", stats.telemetryPacketsSent)
+                put("thermalLevel", stats.thermalLevel)
+                put("isPlugged", stats.isPlugged)
+                put("chargeCurrentMa", stats.chargeCurrentMa)
+                put("autoDirectorStatus", stats.autoDirectorStatus)
             })
         }
         webSocket?.send(obj.toString())
@@ -82,11 +86,20 @@ class DirectorWsClient(
 
     fun sendStateUpdate(state: AppStreamState) {
         val firstOv = state.activeScene.overlays.firstOrNull()
+        val scenesArr = org.json.JSONArray()
+        state.scenes.forEach { sc ->
+            scenesArr.put(JSONObject().apply {
+                put("id", sc.id)
+                put("name", sc.name)
+            })
+        }
         val obj = JSONObject().apply {
             put("type", "state_update")
             put("data", JSONObject().apply {
                 put("layout", state.activeScene.name)
                 put("activeSceneId", state.activeSceneId)
+                put("scenes", scenesArr)
+                put("autoDirectorStatus", state.stats.autoDirectorStatus)
                 put("overlayUrl", firstOv?.url ?: "")
                 put("overlayVisible", state.overlaysEnabled && (firstOv?.visible ?: false))
             })

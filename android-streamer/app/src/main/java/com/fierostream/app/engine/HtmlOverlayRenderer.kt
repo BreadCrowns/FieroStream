@@ -22,6 +22,16 @@ class HtmlOverlayRenderer(
     private val webViews = arrayOfNulls<WebView>(GlCompositor.MAX_OVERLAYS)
     private var targetSurfaces: List<Surface> = emptyList()
     private val running = AtomicBoolean(false)
+    @Volatile private var drawIntervalMs = 33L
+    @Volatile private var paused = false
+
+    fun setDrawIntervalMs(ms: Long) {
+        drawIntervalMs = ms.coerceIn(33L, 2000L)
+    }
+
+    fun setPaused(isPaused: Boolean) {
+        paused = isPaused
+    }
 
     fun start(surfaces: List<Surface>) {
         targetSurfaces = surfaces
@@ -39,9 +49,11 @@ class HtmlOverlayRenderer(
         if (!running.get()) return
         mainHandler.postDelayed({
             if (!running.get()) return@postDelayed
-            drawAllToSurfaces()
+            if (!paused) {
+                drawAllToSurfaces()
+            }
             scheduleDrawLoop()
-        }, 33L)
+        }, drawIntervalMs)
     }
 
     private fun drawAllToSurfaces() {

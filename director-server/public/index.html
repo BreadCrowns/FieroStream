@@ -158,19 +158,25 @@
         <div class="stat"><div class="val" id="stSpeed">0 mph</div><div class="lbl">Speed</div></div>
         <div class="stat"><div class="val" id="stMcu">OFF</div><div class="lbl">Panel MCU</div></div>
         <div class="stat"><div class="val" id="stTel">OFF</div><div class="lbl">Cloudflare</div></div>
+        <div class="stat"><div class="val" id="stThermal">OK</div><div class="lbl">Thermal</div></div>
+        <div class="stat"><div class="val" id="stPower">-- mA</div><div class="lbl">USB Power</div></div>
+        <div class="stat"><div class="val" id="stAuto">OFF</div><div class="lbl">Auto-Dir</div></div>
       </div>
     </div>
 
     <!-- Camera Layout & Slots -->
     <div class="card">
-      <h2>Camera Layout &amp; Angles</h2>
-      <label>Layout Preset</label>
+      <h2>Scenes &amp; Auto-Director</h2>
+      <label>Synced Scenes (1-Click Switch)</label>
       <div class="btn-row" id="layoutBtns">
         <button data-layout="FULLSCREEN" onclick="setLayout('FULLSCREEN')">Fullscreen</button>
-        <button data-layout="PIP_1" onclick="setLayout('PIP_1')">1 Main + 1 PiP</button>
-        <button data-layout="PIP_2" onclick="setLayout('PIP_2')">1 Main + 2 PiP</button>
+        <button data-layout="PIP_1" onclick="setLayout('PIP_1')">Main + PiP</button>
         <button data-layout="SPLIT_2" onclick="setLayout('SPLIT_2')">2-Up Split</button>
         <button data-layout="GRID_3" onclick="setLayout('GRID_3')">3-Up Grid</button>
+      </div>
+      <div class="btn-row">
+        <button class="success" onclick="sendCmd({ type: 'set_auto_director', resume: true })">Resume Auto-Director</button>
+        <button onclick="sendCmd({ type: 'set_auto_director', manualLock: true })">Manual Lock</button>
       </div>
 
       <label>Main Camera</label>
@@ -331,6 +337,9 @@
       document.getElementById('stSpeed').textContent = `${Math.round(s.speedMph ?? 0)} mph`;
       document.getElementById('stMcu').textContent = s.mcuConnected ? 'ON' : 'OFF';
       document.getElementById('stTel').textContent = s.telemetryStatus ?? 'OFF';
+      document.getElementById('stThermal').textContent = s.thermalLevel ?? 'OK';
+      document.getElementById('stPower').textContent = `${s.isPlugged ? 'PD ' : 'BAT '}${s.chargeCurrentMa ?? 0} mA`;
+      document.getElementById('stAuto').textContent = s.autoDirectorStatus ?? 'OFF';
       isStreaming = Boolean(s.isStreaming);
       isRecording = Boolean(s.isRecording);
       document.getElementById('liveDot').className = isStreaming ? 'dot live' : 'dot';
@@ -342,9 +351,15 @@
 
     function syncState(st) {
       if (st.overlayUrl) document.getElementById('overlayUrl').value = st.overlayUrl;
-      if (st.layout) {
-        document.querySelectorAll('#layoutBtns button').forEach(b => {
-          b.classList.toggle('active', b.dataset.layout === st.layout);
+      if (Array.isArray(st.scenes) && st.scenes.length > 0) {
+        const container = document.getElementById('layoutBtns');
+        container.innerHTML = '';
+        st.scenes.forEach(sc => {
+          const btn = document.createElement('button');
+          btn.textContent = sc.name;
+          btn.className = sc.id === st.activeSceneId ? 'active' : '';
+          btn.onclick = () => sendCmd({ type: 'select_scene', sceneId: sc.id });
+          container.appendChild(btn);
         });
       }
     }

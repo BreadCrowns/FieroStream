@@ -69,6 +69,8 @@ class GlCompositor(
 
     private val stateRef = AtomicReference(AppStreamState())
     private val running = AtomicBoolean(false)
+    private val previewPaused = AtomicBoolean(false)
+    @Volatile private var activeEncodeFps = targetFps
     private val snapshotRequested = AtomicBoolean(false)
     private var onSnapshotReady: ((ByteArray) -> Unit)? = null
     private var lastSnapshotTimeMs = 0L
@@ -136,7 +138,7 @@ class GlCompositor(
     }
 
     private fun attachPreviewSurface(surface: Surface?) {
-        if (previewEglSurface != EGL14.EGL_NO_SURFACE) {
+        if (previewEglSurface != EGL14.EGL_NO_SURFACE && !previewPaused.get()) {
             EGL14.eglDestroySurface(eglDisplay, previewEglSurface)
             previewEglSurface = EGL14.EGL_NO_SURFACE
         }
@@ -162,6 +164,14 @@ class GlCompositor(
         onSnapshotReady = callback
     }
 
+    fun setPreviewPaused(paused: Boolean) {
+        previewPaused.set(paused)
+    }
+
+    fun setEncodeFps(fps: Int) {
+        activeEncodeFps = fps.coerceIn(10, 60)
+    }
+
     fun release() {
         running.set(false)
         handler.post {
@@ -178,7 +188,7 @@ class GlCompositor(
 
     private fun scheduleNextFrame() {
         if (!running.get()) return
-        val frameIntervalMs = (1000L / targetFps).coerceAtLeast(16L)
+        val frameIntervalMs = (1000L / activeEncodeFps.coerceAtLeast(10)).coerceAtLeast(16L)
         handler.postDelayed({
             if (!running.get()) return@postDelayed
             try {
@@ -215,7 +225,7 @@ class GlCompositor(
             }
         }
 
-        if (previewEglSurface != EGL14.EGL_NO_SURFACE) {
+        if (previewEglSurface != EGL14.EGL_NO_SURFACE && !previewPaused.get()) {
             val surfValid = pendingPreviewSurface?.isValid == true
             if (!surfValid) {
                 EGL14.eglMakeCurrent(eglDisplay, pbufferSurface, pbufferSurface, eglContext)

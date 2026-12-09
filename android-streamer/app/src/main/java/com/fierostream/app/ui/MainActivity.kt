@@ -20,6 +20,9 @@ import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.collectAsState
@@ -65,6 +68,7 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        applyImmersiveFullscreen()
 
         val crashFile = File(filesDir, "last_crash.txt")
         val previousCrash = if (crashFile.exists()) crashFile.readText() else null
@@ -76,6 +80,24 @@ class MainActivity : ComponentActivity() {
 
         RemoteLogReporter.i("MainActivity", "App launched (v0.1.4)")
         launchNormalUi()
+    }
+
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (hasFocus) applyImmersiveFullscreen()
+    }
+
+    private fun applyImmersiveFullscreen() {
+        WindowCompat.setDecorFitsSystemWindows(window, false)
+        val controller = WindowInsetsControllerCompat(window, window.decorView)
+        controller.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+        controller.hide(WindowInsetsCompat.Type.systemBars())
+    }
+
+    private fun setScreenDim(dim: Boolean) {
+        val lp = window.attributes
+        lp.screenBrightness = if (dim) 0.01f else WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE
+        window.attributes = lp
     }
 
     private fun showCrashScreen(crashFile: File, trace: String) {
@@ -181,7 +203,13 @@ class MainActivity : ComponentActivity() {
                     onToggleOverlays = {
                         svc?.setOverlaysEnabled(!state.overlaysEnabled)
                     },
-                    onSaveConfig = { cfg, overlayUrl, telCfg ->
+                    onUpdateAutoDirector = { ad -> svc?.updateAutoDirector(ad) },
+                    onResumeAutoDirector = { svc?.resumeAutoDirector() },
+                    onSetCurtain = { active ->
+                        setScreenDim(active)
+                        svc?.setCurtainActive(active)
+                    },
+                    onSaveConfig = { cfg, overlayUrl, telCfg, adCfg, resCfg ->
                         svc?.updateStreamConfig(cfg)
                         val cur = state.activeScene
                         val nextOverlays = if (cur.overlays.isEmpty() && overlayUrl.isNotBlank()) {
@@ -193,6 +221,7 @@ class MainActivity : ComponentActivity() {
                         }
                         svc?.updateScene(cur.copy(overlays = nextOverlays))
                         svc?.updateTelemetryConfig(telCfg)
+                        svc?.updateAutoDirector(adCfg)
                     },
                     onConnectDirector = { svc?.connectDirector() }
                 )

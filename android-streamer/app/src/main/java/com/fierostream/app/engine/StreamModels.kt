@@ -130,7 +130,25 @@ data class AudioMixConfig(
     val radioMuted: Boolean = false,
     val micGain: Float = 0.7f,
     val micMuted: Boolean = false,
-    val radioSquelchThreshold: Float = 0.015f
+    val radioSquelchThreshold: Float = 0.015f,
+    val autoDucking: Boolean = true
+)
+
+data class AutoDirectorConfig(
+    val enabled: Boolean = false,
+    val pitSceneId: String = "scene_full",
+    val trackSceneId: String = "scene_pip",
+    val pitSpeedMph: Float = 5f,
+    val trackSpeedMph: Float = 15f,
+    val manualLock: Boolean = false,
+    val overrideUntilMs: Long = 0L
+)
+
+data class ResilienceConfig(
+    val adaptiveBitrate: Boolean = true,
+    val autoReconnect: Boolean = true,
+    val trackCurtainEnabled: Boolean = true,
+    val ringBufferMaxGb: Int = 4
 )
 
 data class StreamConfig(
@@ -171,7 +189,12 @@ data class StreamStats(
     val mcuConnected: Boolean = false,
     val mcuLastJson: String = "",
     val telemetryPacketsSent: Int = 0,
-    val telemetryStatus: String = "OFF"
+    val telemetryStatus: String = "OFF",
+    val thermalLevel: String = "OK",
+    val isPlugged: Boolean = false,
+    val chargeCurrentMa: Int = 0,
+    val autoDirectorStatus: String = "OFF",
+    val curtainActive: Boolean = false
 )
 
 data class AppStreamState(
@@ -180,6 +203,8 @@ data class AppStreamState(
     val overlaysEnabled: Boolean = true,
     val audio: AudioMixConfig = AudioMixConfig(),
     val telemetry: TelemetryConfig = TelemetryConfig(),
+    val autoDirector: AutoDirectorConfig = AutoDirectorConfig(),
+    val resilience: ResilienceConfig = ResilienceConfig(),
     val config: StreamConfig = StreamConfig(),
     val stats: StreamStats = StreamStats()
 ) {

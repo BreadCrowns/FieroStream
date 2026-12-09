@@ -5,6 +5,8 @@ import android.media.MediaCodecInfo
 import android.media.MediaFormat
 import android.media.MediaMuxer
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.util.Log
 import android.view.Surface
 import com.pedro.common.ConnectChecker
@@ -15,10 +17,11 @@ import java.util.concurrent.atomic.AtomicBoolean
 
 /**
  * Hardware MediaCodec H.264 + AAC encoder feeding RootEncoder's RtmpClient (RTMP/RTMPS to YouTube)
- * with optional simultaneous local MP4 backup recording via MediaMuxer.
+ * with AIMD Adaptive Bitrate, auto-reconnect, and rolling 5-minute ring-buffer MP4 recording.
  */
 class RtmpStreamer(
-    private val onStatus: (status: String, bitrateKbps: Int, fps: Int) -> Unit
+    private val onStatus: (status: String, bitrateKbps: Int, fps: Int) -> Unit,
+    private val onRecommendFps: (Int) -> Unit = {}
 ) {
     private var videoEncoder: MediaCodec? = null
     private var audioEncoder: MediaCodec? = null
@@ -33,21 +36,39 @@ class RtmpStreamer(
     private var muxerVideoTrack = -1
     private var muxerAudioTrack = -1
     private var muxerStarted = false
+    private var lastVideoFormat: MediaFormat? = null
+    private var lastAudioFormat: MediaFormat? = null
+    private var recDir: File? = null
+    private var recMaxBytes: Long = 4L * 1024L * 1024L * 1024L
+    private var segmentStartMs = 0L
 
     private var videoThread: Thread? = null
     private var audioThread: Thread? = null
     private val encodersRunning = AtomicBoolean(false)
 
+    private var targetBitrateBps = 4_500_000
     private var currentBitrateBps = 4_500_000
     private var frameCount = 0
     private var lastFpsCheckMs = System.currentTimeMillis()
     private var measuredFps = 0
+    private var lastBitrateStepMs = 0L
 
     @Volatile private var cachedSps: ByteBuffer? = null
     @Volatile private var cachedPps: ByteBuffer? = null
 
+    private val mainHandler = Handler(Looper.getMainLooper())
+    @Volatile private var activeUrl: String = ""
+    @Volatile private var activeW: Int = 1920
+    @Volatile private var activeH: Int = 1080
+    @Volatile private var activeFps: Int = 30
+    @Volatile private var userRequestedStop = true
+    @Volatile var autoReconnectEnabled = true
+    @Volatile var adaptiveBitrateEnabled = true
+    private var reconnectBackoffMs = 1000L
+
     fun startEncoders(width: Int, height: Int, fps: Int, bitrateKbps: Int): Surface {
-        currentBitrateBps = bitrateKbps * 1000
+        targetBitrateBps = bitrateKbps * 1000
+        currentBitrateBps = targetBitrateBps
         val vFormat = MediaFormat.createVideoFormat(MediaFormat.MIMETYPE_VIDEO_AVC, width, height).apply {
             setInteger(MediaFormat.KEY_COLOR_FORMAT, MediaCodecInfo.CodecCapabilities.COLOR_FormatSurface)
             setInteger(MediaFormat.KEY_BIT_RATE, currentBitrateBps)
@@ -80,8 +101,31 @@ class RtmpStreamer(
     }
 
     fun startRtmp(fullUrl: String, width: Int, height: Int, fps: Int) {
-        if (isStreaming.get()) return
-        RemoteLogReporter.i("RtmpStreamer", "Connecting RTMP to ${fullUrl.substringBeforeLast("/")}/***")
+        activeUrl = fullUrl
+        activeW = width
+        activeH = height
+        activeFps = fps
+        userRequestedStop = false
+        reconnectBackoffMs = 1000L
+        connectInternal()
+    }
+
+    fun reconnectNow() {
+        if (userRequestedStop || activeUrl.isBlank()) return
+        RemoteLogReporter.i("RtmpStreamer", "Network changed -> immediate RTMP reconnect")
+        try {
+            rtmpClient?.disconnect()
+        } catch (_: Exception) {
+        }
+        rtmpClient = null
+        isStreaming.set(false)
+        mainHandler.removeCallbacksAndMessages(null)
+        connectInternal()
+    }
+
+    private fun connectInternal() {
+        if (userRequestedStop || activeUrl.isBlank()) return
+        RemoteLogReporter.i("RtmpStreamer", "Connecting RTMP to ${activeUrl.substringBeforeLast("/")}/***")
         rtmpClient = RtmpClient(object : ConnectChecker {
             override fun onConnectionStarted(url: String) {
                 RemoteLogReporter.i("RtmpStreamer", "RTMP connection started")
@@ -90,6 +134,7 @@ class RtmpStreamer(
 
             override fun onConnectionSuccess() {
                 RemoteLogReporter.i("RtmpStreamer", "RTMP connected! sps=${cachedSps != null} pps=${cachedPps != null}")
+                reconnectBackoffMs = 1000L
                 val sps = cachedSps
                 val pps = cachedPps
                 if (sps != null && pps != null) {
@@ -103,17 +148,27 @@ class RtmpStreamer(
             override fun onConnectionFailed(reason: String) {
                 RemoteLogReporter.e("RtmpStreamer", "RTMP failed: $reason")
                 isStreaming.set(false)
-                onStatus("FAILED: $reason", 0, measuredFps)
+                onStatus("RECONNECTING", 0, measuredFps)
+                scheduleReconnect()
             }
 
             override fun onNewBitrate(bitrate: Long) {
-                onStatus(if (isStreaming.get()) "LIVE" else "IDLE", (bitrate / 1000).toInt(), measuredFps)
+                val measuredKbps = (bitrate / 1000).toInt()
+                if (adaptiveBitrateEnabled && isStreaming.get()) {
+                    adjustBitrateAimd(measuredKbps)
+                }
+                onStatus(if (isStreaming.get()) "LIVE" else "IDLE", measuredKbps, measuredFps)
             }
 
             override fun onDisconnect() {
-                RemoteLogReporter.i("RtmpStreamer", "RTMP disconnected")
+                RemoteLogReporter.i("RtmpStreamer", "RTMP disconnected (userStop=$userRequestedStop)")
                 isStreaming.set(false)
-                onStatus("DISCONNECTED", 0, measuredFps)
+                if (!userRequestedStop) {
+                    onStatus("RECONNECTING", 0, measuredFps)
+                    scheduleReconnect()
+                } else {
+                    onStatus("IDLE", 0, measuredFps)
+                }
             }
 
             override fun onAuthError() {
@@ -122,19 +177,55 @@ class RtmpStreamer(
                 onStatus("AUTH_ERROR", 0, measuredFps)
             }
 
-            override fun onAuthSuccess() {
-                RemoteLogReporter.i("RtmpStreamer", "RTMP auth success")
-            }
+            override fun onAuthSuccess() {}
         }).apply {
-            setVideoResolution(width, height)
-            setFps(fps)
+            setVideoResolution(activeW, activeH)
+            setFps(activeFps)
             setAudioInfo(WalkieAudioMixer.SAMPLE_RATE, false)
             cachedSps?.let { sps ->
                 cachedPps?.let { pps ->
                     setVideoInfo(sps.duplicate(), pps.duplicate(), null)
                 }
             }
-            connect(fullUrl)
+            connect(activeUrl)
+        }
+    }
+
+    private fun scheduleReconnect() {
+        if (userRequestedStop || !autoReconnectEnabled) return
+        val delay = reconnectBackoffMs
+        reconnectBackoffMs = (reconnectBackoffMs * 2).coerceAtMost(5000L)
+        mainHandler.removeCallbacksAndMessages(null)
+        mainHandler.postDelayed({
+            if (!userRequestedStop && !isStreaming.get()) {
+                connectInternal()
+            }
+        }, delay)
+    }
+
+    private fun adjustBitrateAimd(measuredKbps: Int) {
+        val now = System.currentTimeMillis()
+        if (now - lastBitrateStepMs < 2000L) return
+        val curKbps = currentBitrateBps / 1000
+        val targetKbps = targetBitrateBps / 1000
+
+        if (measuredKbps in 100 until (curKbps * 0.65).toInt() && curKbps > 600) {
+            // Fast step-down on cellular congestion
+            val nextKbps = when {
+                curKbps > 2500 -> 2500
+                curKbps > 1200 -> 1200
+                else -> 600
+            }
+            setVideoBitrateKbps(nextKbps)
+            onRecommendFps(if (nextKbps < 1000) 15 else activeFps)
+            lastBitrateStepMs = now
+            RemoteLogReporter.w("RtmpStreamer", "ABR step down -> ${nextKbps}k (measured=${measuredKbps}k)")
+        } else if (measuredKbps >= (curKbps * 0.9).toInt() && curKbps < targetKbps && now - lastBitrateStepMs > 10_000L) {
+            // Slow step-up when link is healthy
+            val nextKbps = (curKbps + 500).coerceAtMost(targetKbps)
+            setVideoBitrateKbps(nextKbps)
+            onRecommendFps(if (nextKbps < 1000) 15 else activeFps)
+            lastBitrateStepMs = now
         }
     }
 
@@ -146,6 +237,8 @@ class RtmpStreamer(
     }
 
     fun stopRtmp() {
+        userRequestedStop = true
+        mainHandler.removeCallbacksAndMessages(null)
         isStreaming.set(false)
         try {
             rtmpClient?.disconnect()
@@ -155,15 +248,45 @@ class RtmpStreamer(
         onStatus("IDLE", 0, measuredFps)
     }
 
-    fun startRecording(outputFile: File) {
+    fun startRecording(dir: File, maxGb: Int = 4) {
         if (isRecording.get()) return
-        muxer = MediaMuxer(outputFile.absolutePath, MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4)
-        muxerVideoTrack = -1
-        muxerAudioTrack = -1
-        muxerStarted = false
+        recDir = dir.apply { mkdirs() }
+        recMaxBytes = maxGb.coerceAtLeast(1) * 1024L * 1024L * 1024L
+        openNewSegment()
         isRecording.set(true)
     }
 
+    @Synchronized
+    private fun openNewSegment() {
+        val dir = recDir ?: return
+        enforceRingBufferCap(dir)
+        try {
+            if (muxerStarted) muxer?.stop()
+            muxer?.release()
+        } catch (_: Exception) {
+        }
+        val outFile = File(dir, "fiero_${System.currentTimeMillis()}.mp4")
+        muxer = MediaMuxer(outFile.absolutePath, MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4)
+        muxerVideoTrack = -1
+        muxerAudioTrack = -1
+        muxerStarted = false
+        segmentStartMs = System.currentTimeMillis()
+        lastVideoFormat?.let { muxerVideoTrack = muxer!!.addTrack(it) }
+        lastAudioFormat?.let { muxerAudioTrack = muxer!!.addTrack(it) }
+        maybeStartMuxer()
+    }
+
+    private fun enforceRingBufferCap(dir: File) {
+        val files = dir.listFiles { f -> f.extension == "mp4" }?.sortedBy { it.lastModified() } ?: return
+        var total = files.sumOf { it.length() }
+        for (f in files) {
+            if (total < recMaxBytes) break
+            total -= f.length()
+            runCatching { f.delete() }
+        }
+    }
+
+    @Synchronized
     fun stopRecording() {
         isRecording.set(false)
         try {
@@ -209,6 +332,7 @@ class RtmpStreamer(
                 val outIdx = enc.dequeueOutputBuffer(info, 10_000)
                 if (outIdx == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED) {
                     val fmt = enc.outputFormat
+                    lastVideoFormat = fmt
                     val sps = fmt.getByteBuffer("csd-0")
                     val pps = fmt.getByteBuffer("csd-1")
                     if (sps != null && pps != null) {
@@ -236,10 +360,17 @@ class RtmpStreamer(
                             buf.limit(info.offset + info.size)
                             rtmpClient?.sendVideo(buf.duplicate(), info)
                         }
-                        if (isRecording.get() && muxerStarted && muxerVideoTrack >= 0) {
-                            buf.position(info.offset)
-                            buf.limit(info.offset + info.size)
-                            muxer?.writeSampleData(muxerVideoTrack, buf.duplicate(), info)
+                        if (isRecording.get()) {
+                            // Rotate 5-minute MP4 segments on keyframes
+                            val isKey = (info.flags and MediaCodec.BUFFER_FLAG_KEY_FRAME) != 0
+                            if (isKey && now - segmentStartMs > 5 * 60_000L) {
+                                openNewSegment()
+                            }
+                            if (muxerStarted && muxerVideoTrack >= 0) {
+                                buf.position(info.offset)
+                                buf.limit(info.offset + info.size)
+                                muxer?.writeSampleData(muxerVideoTrack, buf.duplicate(), info)
+                            }
                         }
                     }
                     enc.releaseOutputBuffer(outIdx, false)
@@ -254,6 +385,7 @@ class RtmpStreamer(
                 val outIdx = enc.dequeueOutputBuffer(info, 10_000)
                 if (outIdx == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED) {
                     val fmt = enc.outputFormat
+                    lastAudioFormat = fmt
                     if (isRecording.get() && muxer != null && muxerAudioTrack < 0) {
                         muxerAudioTrack = muxer!!.addTrack(fmt)
                         maybeStartMuxer()

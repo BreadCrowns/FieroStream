@@ -10,6 +10,10 @@ import android.content.Intent
 import android.content.IntentFilter
 import android.content.pm.PackageManager
 import android.content.pm.ServiceInfo
+import android.net.ConnectivityManager
+import android.net.Network
+import android.net.NetworkCapabilities
+import android.net.NetworkRequest
 import android.os.BatteryManager
 import android.os.Binder
 import android.os.Build
@@ -65,6 +69,12 @@ class FieroStreamService : Service() {
     private var usb2SurfaceTex: android.graphics.SurfaceTexture? = null
     private var usbStarted = false
 
+    private var connectivityManager: ConnectivityManager? = null
+    private var networkCallback: ConnectivityManager.NetworkCallback? = null
+    private var lowSpeedSec = 0
+    private var highSpeedSec = 0
+    private var thermalForcedCurtain = false
+
     override fun onCreate() {
         super.onCreate()
         settingsStore = SettingsStore(this)
@@ -110,17 +120,27 @@ class FieroStreamService : Service() {
                 overlayRenderer.pushDirectorData(json)
             }
         )
-        rtmpStreamer = RtmpStreamer { status, bitrate, fps ->
-            updateState {
-                it.copy(
-                    stats = it.stats.copy(
-                        rtmpStatus = status,
-                        isStreaming = status == "LIVE",
-                        bitrateKbps = bitrate,
-                        fps = fps
+        rtmpStreamer = RtmpStreamer(
+            onStatus = { status, bitrate, fps ->
+                updateState {
+                    it.copy(
+                        stats = it.stats.copy(
+                            rtmpStatus = status,
+                            isStreaming = status == "LIVE",
+                            bitrateKbps = bitrate,
+                            fps = fps
+                        )
                     )
-                )
+                }
+            },
+            onRecommendFps = { recFps ->
+                if (!thermalForcedCurtain) {
+                    compositor.setEncodeFps(recFps)
+                }
             }
+        ).apply {
+            adaptiveBitrateEnabled = _state.value.resilience.adaptiveBitrate
+            autoReconnectEnabled = _state.value.resilience.autoReconnect
         }
         directorClient = DirectorWsClient(
             onConnectionChanged = { connected ->
@@ -157,6 +177,7 @@ class FieroStreamService : Service() {
         }
 
         startTelemetryLoop()
+        registerNetworkWatchdog()
         RemoteLogReporter.step("FieroStreamService", "10. onCreate complete")
     }
 
@@ -185,11 +206,32 @@ class FieroStreamService : Service() {
         overlayRenderer.attachWebView(slot, webView)
     }
 
-    fun selectScene(sceneId: String) {
+    fun selectScene(sceneId: String, fromAutoDirector: Boolean = false) {
         updateState { st ->
-            if (st.scenes.any { it.id == sceneId }) st.copy(activeSceneId = sceneId) else st
+            if (!st.scenes.any { it.id == sceneId }) return@updateState st
+            val nextAuto = if (!fromAutoDirector && st.autoDirector.enabled) {
+                st.autoDirector.copy(overrideUntilMs = System.currentTimeMillis() + 5 * 60_000L)
+            } else st.autoDirector
+            st.copy(activeSceneId = sceneId, autoDirector = nextAuto)
         }
         directorClient.sendStateUpdate(_state.value)
+    }
+
+    fun updateAutoDirector(cfg: AutoDirectorConfig) {
+        updateState { it.copy(autoDirector = cfg) }
+        directorClient.sendStateUpdate(_state.value)
+    }
+
+    fun resumeAutoDirector() {
+        updateState {
+            it.copy(autoDirector = it.autoDirector.copy(enabled = true, manualLock = false, overrideUntilMs = 0L))
+        }
+        directorClient.sendStateUpdate(_state.value)
+    }
+
+    fun setCurtainActive(active: Boolean) {
+        compositor.setPreviewPaused(active || thermalForcedCurtain)
+        updateState { it.copy(stats = it.stats.copy(curtainActive = active)) }
     }
 
     fun updateScene(updated: StreamScene) {
@@ -269,8 +311,8 @@ class FieroStreamService : Service() {
             rtmpStreamer.stopRecording()
             updateState { it.copy(stats = it.stats.copy(isRecording = false)) }
         } else {
-            val outFile = File(getExternalFilesDir(null), "fiero_${System.currentTimeMillis()}.mp4")
-            rtmpStreamer.startRecording(outFile)
+            val recDir = File(getExternalFilesDir(null), "recordings")
+            rtmpStreamer.startRecording(recDir, _state.value.resilience.ringBufferMaxGb)
             updateState { it.copy(stats = it.stats.copy(isRecording = true)) }
         }
     }
@@ -279,7 +321,14 @@ class FieroStreamService : Service() {
         when (cmd.optString("type")) {
             "select_scene" -> {
                 val id = cmd.optString("sceneId")
-                if (id.isNotBlank()) selectScene(id)
+                if (id.isNotBlank()) selectScene(id, fromAutoDirector = false)
+            }
+            "set_auto_director" -> {
+                if (cmd.optBoolean("resume", false)) {
+                    resumeAutoDirector()
+                } else if (cmd.has("manualLock")) {
+                    updateAutoDirector(_state.value.autoDirector.copy(manualLock = cmd.optBoolean("manualLock")))
+                }
             }
             "set_layout" -> {
                 val targetName = when (cmd.optString("layout")) {
@@ -387,18 +436,118 @@ class FieroStreamService : Service() {
         }
     }
 
+    private fun registerNetworkWatchdog() {
+        try {
+            val cm = getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
+            connectivityManager = cm
+            val req = NetworkRequest.Builder()
+                .addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+                .build()
+            val cb = object : ConnectivityManager.NetworkCallback() {
+                override fun onAvailable(network: Network) {
+                    if (_state.value.resilience.autoReconnect && !_state.value.stats.isStreaming) {
+                        rtmpStreamer.reconnectNow()
+                    }
+                }
+            }
+            networkCallback = cb
+            cm.registerNetworkCallback(req, cb)
+        } catch (_: Exception) {
+        }
+    }
+
     private fun startTelemetryLoop() {
         scope.launch(Dispatchers.Default) {
+            val pm = getSystemService(Context.POWER_SERVICE) as PowerManager
+            val bm = getSystemService(Context.BATTERY_SERVICE) as BatteryManager
             while (isActive) {
                 val batIntent = registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
                 val level = batIntent?.getIntExtra(BatteryManager.EXTRA_LEVEL, 100) ?: 100
                 val tempTenths = batIntent?.getIntExtra(BatteryManager.EXTRA_TEMPERATURE, 300) ?: 300
+                val tempC = tempTenths / 10f
+                val plugged = (batIntent?.getIntExtra(BatteryManager.EXTRA_PLUGGED, 0) ?: 0) != 0
+                val currentUa = bm.getIntProperty(BatteryManager.BATTERY_PROPERTY_CURRENT_NOW)
+                val currentMa = currentUa / 1000
 
-                updateState { st ->
-                    st.copy(
-                        stats = st.stats.copy(
+                val osThermal = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    pm.currentThermalStatus
+                } else 0
+
+                val thermalLvl = when {
+                    tempC >= 46f || osThermal >= PowerManager.THERMAL_STATUS_CRITICAL -> {
+                        thermalForcedCurtain = true
+                        compositor.setPreviewPaused(true)
+                        compositor.setEncodeFps(20)
+                        overlayRenderer.setPaused(true)
+                        rtmpStreamer.setVideoBitrateKbps(2000)
+                        "CRIT"
+                    }
+                    tempC >= 43f || osThermal >= PowerManager.THERMAL_STATUS_SEVERE -> {
+                        thermalForcedCurtain = true
+                        compositor.setPreviewPaused(true)
+                        compositor.setEncodeFps(20)
+                        overlayRenderer.setPaused(false)
+                        overlayRenderer.setDrawIntervalMs(500L)
+                        "HOT"
+                    }
+                    tempC >= 40f || osThermal >= PowerManager.THERMAL_STATUS_MODERATE -> {
+                        thermalForcedCurtain = false
+                        compositor.setPreviewPaused(_state.value.stats.curtainActive)
+                        overlayRenderer.setPaused(false)
+                        overlayRenderer.setDrawIntervalMs(100L)
+                        "WARM"
+                    }
+                    else -> {
+                        thermalForcedCurtain = false
+                        compositor.setPreviewPaused(_state.value.stats.curtainActive)
+                        overlayRenderer.setPaused(false)
+                        overlayRenderer.setDrawIntervalMs(33L)
+                        "OK"
+                    }
+                }
+
+                // Auto-Director evaluation with sticky override
+                val st = _state.value
+                val ad = st.autoDirector
+                val now = System.currentTimeMillis()
+                val adStatus = when {
+                    !ad.enabled -> "OFF"
+                    ad.manualLock -> "MANUAL"
+                    now < ad.overrideUntilMs -> {
+                        val remSec = ((ad.overrideUntilMs - now) / 1000).toInt()
+                        "PAUSED (${remSec / 60}:${String.format("%02d", remSec % 60)})"
+                    }
+                    else -> {
+                        val mph = st.stats.speedMph
+                        if (mph < ad.pitSpeedMph) {
+                            lowSpeedSec++
+                            highSpeedSec = 0
+                            if (lowSpeedSec >= 6 && st.activeSceneId != ad.pitSceneId) {
+                                selectScene(ad.pitSceneId, fromAutoDirector = true)
+                            }
+                        } else if (mph > ad.trackSpeedMph) {
+                            highSpeedSec++
+                            lowSpeedSec = 0
+                            if (highSpeedSec >= 3 && st.activeSceneId != ad.trackSceneId) {
+                                selectScene(ad.trackSceneId, fromAutoDirector = true)
+                            }
+                        } else {
+                            lowSpeedSec = 0
+                            highSpeedSec = 0
+                        }
+                        "AUTO"
+                    }
+                }
+
+                updateState { cur ->
+                    cur.copy(
+                        stats = cur.stats.copy(
                             batteryPct = level,
-                            tempC = tempTenths / 10f,
+                            tempC = tempC,
+                            thermalLevel = thermalLvl,
+                            isPlugged = plugged,
+                            chargeCurrentMa = currentMa,
+                            autoDirectorStatus = adStatus,
                             radioActive = audioMixer.isRadioActive,
                             radioVu = audioMixer.radioVu,
                             micVu = audioMixer.micVu
@@ -449,6 +598,7 @@ class FieroStreamService : Service() {
     }
 
     override fun onDestroy() {
+        networkCallback?.let { runCatching { connectivityManager?.unregisterNetworkCallback(it) } }
         directorClient.disconnect()
         telemetryManager.stop()
         rtmpStreamer.release()

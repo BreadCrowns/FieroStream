@@ -73,6 +73,7 @@ class WalkieAudioMixer(private val context: Context) {
             val micShorts = ShortArray(FRAME_SAMPLES)
             val radioShorts = ShortArray(FRAME_SAMPLES)
             val outBytes = ByteArray(FRAME_SAMPLES * 2)
+            var lastSquelchOpenMs = 0L
 
             while (running.get()) {
                 val cfg = configRef.get()
@@ -93,10 +94,15 @@ class WalkieAudioMixer(private val context: Context) {
                 }
                 val radRms = if (radRead > 0) sqrt(radSumSq / radRead).toFloat() else 0f
                 val squelchOpen = radRms >= cfg.radioSquelchThreshold
+                if (squelchOpen && !cfg.radioMuted) {
+                    lastSquelchOpenMs = System.currentTimeMillis()
+                }
+                val duckActive = cfg.autoDucking && (System.currentTimeMillis() - lastSquelchOpenMs < 500L)
+                val effectiveMicGain = if (duckActive) cfg.micGain * 0.35f else cfg.micGain
                 radioVu = (radPeak / 32768f).coerceIn(0f, 1f)
 
                 for (i in 0 until FRAME_SAMPLES) {
-                    val mRaw = if (i < micRead && !cfg.micMuted) micShorts[i].toFloat() * cfg.micGain else 0f
+                    val mRaw = if (i < micRead && !cfg.micMuted) micShorts[i].toFloat() * effectiveMicGain else 0f
                     if (i < micRead) {
                         val a = abs(micShorts[i].toInt())
                         if (a > micPeak) micPeak = a

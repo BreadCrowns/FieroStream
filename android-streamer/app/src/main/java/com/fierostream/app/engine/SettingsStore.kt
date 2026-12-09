@@ -14,6 +14,8 @@ class SettingsStore(context: Context) {
             val cfgJ = j.optJSONObject("config") ?: JSONObject()
             val audJ = j.optJSONObject("audio") ?: JSONObject()
             val telJ = j.optJSONObject("telemetry") ?: JSONObject()
+            val adJ = j.optJSONObject("autoDirector") ?: JSONObject()
+            val resJ = j.optJSONObject("resilience") ?: JSONObject()
 
             val scenesArr = j.optJSONArray("scenes")
             val scenes = if (scenesArr != null && scenesArr.length() > 0) {
@@ -44,7 +46,21 @@ class SettingsStore(context: Context) {
                     radioGain = audJ.optDouble("radioGain", 1.0).toFloat(),
                     radioMuted = audJ.optBoolean("radioMuted", false),
                     micGain = audJ.optDouble("micGain", 0.7).toFloat(),
-                    micMuted = audJ.optBoolean("micMuted", false)
+                    micMuted = audJ.optBoolean("micMuted", false),
+                    autoDucking = audJ.optBoolean("autoDucking", true)
+                ),
+                autoDirector = AutoDirectorConfig(
+                    enabled = adJ.optBoolean("enabled", false),
+                    pitSceneId = adJ.optString("pitSceneId", "scene_full"),
+                    trackSceneId = adJ.optString("trackSceneId", "scene_pip"),
+                    pitSpeedMph = adJ.optDouble("pitSpeedMph", 5.0).toFloat(),
+                    trackSpeedMph = adJ.optDouble("trackSpeedMph", 15.0).toFloat()
+                ),
+                resilience = ResilienceConfig(
+                    adaptiveBitrate = resJ.optBoolean("adaptiveBitrate", true),
+                    autoReconnect = resJ.optBoolean("autoReconnect", true),
+                    trackCurtainEnabled = resJ.optBoolean("trackCurtainEnabled", true),
+                    ringBufferMaxGb = resJ.optInt("ringBufferMaxGb", 4)
                 ),
                 telemetry = TelemetryConfig(
                     enabled = telJ.optBoolean("enabled", false),
@@ -170,6 +186,20 @@ class SettingsStore(context: Context) {
                     put("radioMuted", state.audio.radioMuted)
                     put("micGain", state.audio.micGain.toDouble())
                     put("micMuted", state.audio.micMuted)
+                    put("autoDucking", state.audio.autoDucking)
+                })
+                put("autoDirector", JSONObject().apply {
+                    put("enabled", state.autoDirector.enabled)
+                    put("pitSceneId", state.autoDirector.pitSceneId)
+                    put("trackSceneId", state.autoDirector.trackSceneId)
+                    put("pitSpeedMph", state.autoDirector.pitSpeedMph.toDouble())
+                    put("trackSpeedMph", state.autoDirector.trackSpeedMph.toDouble())
+                })
+                put("resilience", JSONObject().apply {
+                    put("adaptiveBitrate", state.resilience.adaptiveBitrate)
+                    put("autoReconnect", state.resilience.autoReconnect)
+                    put("trackCurtainEnabled", state.resilience.trackCurtainEnabled)
+                    put("ringBufferMaxGb", state.resilience.ringBufferMaxGb)
                 })
                 put("telemetry", JSONObject().apply {
                     put("enabled", state.telemetry.enabled)
