@@ -36,6 +36,7 @@ fun FieroStreamScreen(
     onToggleStream: () -> Unit,
     onToggleRecord: () -> Unit,
     onUpdateTelemetry: (TelemetryConfig) -> Unit,
+    onToggleOverlay: () -> Unit = {},
     onSaveConfig: (StreamConfig, String, TelemetryConfig) -> Unit,
     onConnectDirector: () -> Unit
 ) {
@@ -89,25 +90,37 @@ fun FieroStreamScreen(
                 AndroidView(
                     modifier = Modifier.fillMaxSize(),
                     factory = { ctx ->
-                        SurfaceView(ctx).apply {
-                            holder.addCallback(object : SurfaceHolder.Callback {
-                                override fun surfaceCreated(holder: SurfaceHolder) {
-                                    onSurfaceAvailable(holder.surface)
-                                }
+                        android.view.TextureView(ctx).apply {
+                            isOpaque = true
+                            surfaceTextureListener = object : android.view.TextureView.SurfaceTextureListener {
+                                private var currentSurface: Surface? = null
 
-                                override fun surfaceChanged(
-                                    holder: SurfaceHolder,
-                                    format: Int,
+                                override fun onSurfaceTextureAvailable(
+                                    st: android.graphics.SurfaceTexture,
                                     width: Int,
                                     height: Int
                                 ) {
-                                    onSurfaceAvailable(holder.surface)
+                                    currentSurface?.release()
+                                    currentSurface = Surface(st)
+                                    onSurfaceAvailable(currentSurface)
                                 }
 
-                                override fun surfaceDestroyed(holder: SurfaceHolder) {
-                                    onSurfaceAvailable(null)
+                                override fun onSurfaceTextureSizeChanged(
+                                    st: android.graphics.SurfaceTexture,
+                                    width: Int,
+                                    height: Int
+                                ) {
                                 }
-                            })
+
+                                override fun onSurfaceTextureDestroyed(st: android.graphics.SurfaceTexture): Boolean {
+                                    onSurfaceAvailable(null)
+                                    currentSurface?.release()
+                                    currentSurface = null
+                                    return true
+                                }
+
+                                override fun onSurfaceTextureUpdated(st: android.graphics.SurfaceTexture) {}
+                            }
                         }
                     }
                 )
@@ -268,16 +281,23 @@ fun FieroStreamScreen(
             }
 
             Text("Sensor Telemetry & Instrument MCU", color = Color(0xFF8B949E), fontSize = 12.sp)
-            Row(
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 FilterChip(
                     selected = state.telemetry.enabled,
                     onClick = { onUpdateTelemetry(state.telemetry.copy(enabled = !state.telemetry.enabled)) },
                     label = {
                         Text(
                             if (state.telemetry.enabled) "Telemetry ON (${state.stats.telemetryStatus})" else "Telemetry OFF",
+                            fontSize = 11.sp
+                        )
+                    }
+                )
+                FilterChip(
+                    selected = state.overlay.visible,
+                    onClick = onToggleOverlay,
+                    label = {
+                        Text(
+                            if (state.overlay.visible) "Overlay ON" else "Overlay OFF",
                             fontSize = 11.sp
                         )
                     }

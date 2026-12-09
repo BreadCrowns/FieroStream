@@ -340,9 +340,6 @@ class GlCompositor(
         }
         Matrix.translateM(uvOp, 0, -0.5f, -0.5f, 0f)
         Matrix.multiplyMM(finalTexMat, 0, texMatrices[texSlot], 0, uvOp, 0)
-        Matrix.scaleM(uvOp, 0, fx, fy, 1f)
-        Matrix.translateM(uvOp, 0, -0.5f, -0.5f, 0f)
-        Matrix.multiplyMM(finalTexMat, 0, texMatrices[texSlot], 0, uvOp, 0)
 
         GLES20.glActiveTexture(GLES20.GL_TEXTURE0)
         GLES20.glBindTexture(GLES11Ext.GL_TEXTURE_EXTERNAL_OES, texIds[texSlot])

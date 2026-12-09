@@ -189,6 +189,9 @@ class MainActivity : ComponentActivity() {
                     },
                     onToggleRecord = { svc?.toggleRecording() },
                     onUpdateTelemetry = { telCfg -> svc?.updateTelemetryConfig(telCfg) },
+                    onToggleOverlay = {
+                        svc?.updateOverlay(visible = !state.overlay.visible)
+                    },
                     onSaveConfig = { cfg, overlayUrl, telCfg ->
                         svc?.updateStreamConfig(cfg)
                         svc?.updateOverlay(url = overlayUrl)
