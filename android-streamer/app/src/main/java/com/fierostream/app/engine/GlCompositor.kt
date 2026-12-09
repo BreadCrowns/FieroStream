@@ -276,7 +276,9 @@ class GlCompositor(
         alpha: Float
     ) {
         val rotDeg = transform?.rotationDeg ?: 0
-        val swapped = (rotDeg % 180) != 0
+        // Phone Camera2 SurfaceTexture at Rot 90deg is upright 16:9 in landscape
+        val aspectRot = if (texSlot == 0) (rotDeg - 90 + 360) % 360 else rotDeg
+        val swapped = (aspectRot % 180) != 0
         val rawW = if (swapped) srcHeights[texSlot].toFloat() else srcWidths[texSlot].toFloat()
         val rawH = if (swapped) srcWidths[texSlot].toFloat() else srcHeights[texSlot].toFloat()
         val srcAspect = rawW / rawH
@@ -320,8 +322,9 @@ class GlCompositor(
         if (rotDeg != 0) {
             Matrix.rotateM(uvOp, 0, -rotDeg.toFloat(), 0f, 0f, 1f)
         }
-        val fx = (if (transform?.flipH == true) -1f else 1f) * (if (swapped) uvScaleY else uvScaleX)
-        val fy = (if (transform?.flipV == true) -1f else 1f) * (if (swapped) uvScaleX else uvScaleY)
+        val uvSwapped = (rotDeg % 180) != 0
+        val fx = (if (transform?.flipH == true) -1f else 1f) * (if (uvSwapped) uvScaleY else uvScaleX)
+        val fy = (if (transform?.flipV == true) -1f else 1f) * (if (uvSwapped) uvScaleX else uvScaleY)
         Matrix.scaleM(uvOp, 0, fx, fy, 1f)
         Matrix.translateM(uvOp, 0, -0.5f, -0.5f, 0f)
         Matrix.multiplyMM(finalTexMat, 0, texMatrices[texSlot], 0, uvOp, 0)

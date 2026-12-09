@@ -65,3 +65,29 @@
 {"ts":1796795240193,"iso":"2026-12-09T05:47:20.193Z","level":"INFO","tag":"MainActivity","message":"Permissions result: cam=true mic=true","device":"Google Pixel 10 Pro XL (SDK 37)"}
 {"ts":1796795359694,"iso":"2026-12-09T05:49:19.694Z","level":"INFO","tag":"MainActivity","message":"App launched (v0.1.4)","device":"Google Pixel 10 Pro XL (SDK 37)"}
 {"ts":1796795359716,"iso":"2026-12-09T05:49:19.716Z","level":"INFO","tag":"MainActivity","message":"Permissions result: cam=true mic=true","device":"Google Pixel 10 Pro XL (SDK 37)"}
+{"ts":1796795845733,"iso":"2026-12-09T05:57:25.733Z","level":"INFO","tag":"MainActivity","message":"App launched (v0.1.4)","device":"Google Pixel 10 Pro XL (SDK 37)"}
+{"ts":1796795845942,"iso":"2026-12-09T05:57:25.942Z","level":"INFO","tag":"MainActivity","message":"Permissions result: cam=true mic=true","device":"Google Pixel 10 Pro XL (SDK 37)"}
+{"ts":1796795849387,"iso":"2026-12-09T05:57:29.387Z","level":"STEP","tag":"FieroStreamService","message":"1. onCreate started","device":"Google Pixel 10 Pro XL (SDK 37)"}
+{"ts":1796795849441,"iso":"2026-12-09T05:57:29.441Z","level":"STEP","tag":"FieroStreamService","message":"2. startForeground ok","device":"Google Pixel 10 Pro XL (SDK 37)"}
+{"ts":1796795849473,"iso":"2026-12-09T05:57:29.473Z","level":"STEP","tag":"FieroStreamService","message":"3. starting encoders","device":"Google Pixel 10 Pro XL (SDK 37)"}
+{"ts":1796795849609,"iso":"2026-12-09T05:57:29.609Z","level":"STEP","tag":"FieroStreamService","message":"4. encoders started, starting compositor","device":"Google Pixel 10 Pro XL (SDK 37)"}
+{"ts":1796795849628,"iso":"2026-12-09T05:57:29.628Z","level":"STEP","tag":"FieroStreamService","message":"8. starting audioMixer","device":"Google Pixel 10 Pro XL (SDK 37)"}
+{"ts":1796795849653,"iso":"2026-12-09T05:57:29.653Z","level":"STEP","tag":"FieroStreamService","message":"5. compositor surfaces ready","device":"Google Pixel 10 Pro XL (SDK 37)"}
+{"ts":1796795849669,"iso":"2026-12-09T05:57:29.669Z","level":"STEP","tag":"FieroStreamService","message":"9. audioMixer started","device":"Google Pixel 10 Pro XL (SDK 37)"}
+{"ts":1796795849718,"iso":"2026-12-09T05:57:29.718Z","level":"STEP","tag":"FieroStreamService","message":"6. phoneCam started","device":"Google Pixel 10 Pro XL (SDK 37)"}
+{"ts":1796795849719,"iso":"2026-12-09T05:57:29.719Z","level":"INFO","tag":"PhoneCameraSource","message":"Camera opened: 0","device":"Google Pixel 10 Pro XL (SDK 37)"}
+{"ts":1796795849698,"iso":"2026-12-09T05:57:29.698Z","level":"INFO","tag":"PhoneCameraSource","message":"Opening cameraId=0 lens=BACK","device":"Google Pixel 10 Pro XL (SDK 37)"}
+{"ts":1796795849702,"iso":"2026-12-09T05:57:29.702Z","level":"STEP","tag":"FieroStreamService","message":"10. onCreate complete","device":"Google Pixel 10 Pro XL (SDK 37)"}
+{"ts":1796795849738,"iso":"2026-12-09T05:57:29.738Z","level":"STEP","tag":"FieroStreamService","message":"7. overlay started","device":"Google Pixel 10 Pro XL (SDK 37)"}
+{"ts":1796795849769,"iso":"2026-12-09T05:57:29.769Z","level":"INFO","tag":"PhoneCameraSource","message":"CaptureSession configured","device":"Google Pixel 10 Pro XL (SDK 37)"}
+{"ts":1796795849823,"iso":"2026-12-09T05:57:29.823Z","level":"INFO","tag":"RtmpStreamer","message":"Cached H264 SPS=23 PPS=8","device":"Google Pixel 10 Pro XL (SDK 37)"}
+{"ts":1796795934051,"iso":"2026-12-09T05:58:54.051Z","level":"INFO","tag":"MainActivity","message":"App launched (v0.1.4)","device":"Google Pixel 10 Pro XL (SDK 37)"}
+{"ts":1796795934100,"iso":"2026-12-09T05:58:54.100Z","level":"INFO","tag":"MainActivity","message":"Permissions result: cam=true mic=true","device":"Google Pixel 10 Pro XL (SDK 37)"}
+{"ts":1796795936545,"iso":"2026-12-09T05:58:56.545Z","level":"INFO","tag":"RtmpStreamer","message":"Connecting RTMP to rtmps://a.rtmps.youtube.com/live2/***","device":"Google Pixel 10 Pro XL (SDK 37)"}
+{"ts":1796795936618,"iso":"2026-12-09T05:58:56.618Z","level":"INFO","tag":"RtmpStreamer","message":"RTMP connection started","device":"Google Pixel 10 Pro XL (SDK 37)"}
+{"ts":1796795937783,"iso":"2026-12-09T05:58:57.783Z","level":"INFO","tag":"RtmpStreamer","message":"RTMP connected! sps=true pps=true","device":"Google Pixel 10 Pro XL (SDK 37)"}
+{"ts":1796795984635,"iso":"2026-12-09T05:59:44.635Z","level":"INFO","tag":"RtmpStreamer","message":"RTMP disconnected","device":"Google Pixel 10 Pro XL (SDK 37)"}
+{"ts":1796796179006,"iso":"2026-12-09T06:02:59.006Z","level":"INFO","tag":"MainActivity","message":"App launched (v0.1.4)","device":"Google Pixel 10 Pro XL (SDK 37)"}
+{"ts":1796796179018,"iso":"2026-12-09T06:02:59.018Z","level":"INFO","tag":"MainActivity","message":"Permissions result: cam=true mic=true","device":"Google Pixel 10 Pro XL (SDK 37)"}
+{"ts":1796796197065,"iso":"2026-12-09T06:03:17.065Z","level":"INFO","tag":"MainActivity","message":"App launched (v0.1.4)","device":"Google Pixel 10 Pro XL (SDK 37)"}
+{"ts":1796796197075,"iso":"2026-12-09T06:03:17.075Z","level":"INFO","tag":"MainActivity","message":"Permissions result: cam=true mic=true","device":"Google Pixel 10 Pro XL (SDK 37)"}

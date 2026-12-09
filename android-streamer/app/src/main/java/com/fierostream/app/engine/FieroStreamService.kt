@@ -44,6 +44,7 @@ class FieroStreamService : Service() {
     private val _state = MutableStateFlow(AppStreamState())
     val state: StateFlow<AppStreamState> = _state.asStateFlow()
 
+    private lateinit var settingsStore: SettingsStore
     private lateinit var compositor: GlCompositor
     private lateinit var phoneCam: PhoneCameraSource
     private lateinit var usbCams: DualUsbCameraManager
@@ -66,6 +67,10 @@ class FieroStreamService : Service() {
 
     override fun onCreate() {
         super.onCreate()
+        settingsStore = SettingsStore(this)
+        val saved = settingsStore.loadState()
+        _state.value = saved
+        RemoteLogReporter.updateFromDirectorWs(saved.config.directorWsUrl, saved.config.directorRoom)
         RemoteLogReporter.step("FieroStreamService", "1. onCreate started")
         startForegroundNotification()
         RemoteLogReporter.step("FieroStreamService", "2. startForeground ok")
@@ -347,6 +352,16 @@ class FieroStreamService : Service() {
         _state.update { current ->
             val next = transform(current)
             compositor.updateState(next)
+            if (next.config != current.config ||
+                next.overlay != current.overlay ||
+                next.telemetry != current.telemetry ||
+                next.audio != current.audio ||
+                next.layout != current.layout ||
+                next.scaleMode != current.scaleMode ||
+                next.transforms != current.transforms
+            ) {
+                settingsStore.saveState(next)
+            }
             next
         }
     }

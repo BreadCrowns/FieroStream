@@ -32,9 +32,11 @@ class DualUsbCameraManager(
         usb1Texture.setDefaultBufferSize(1280, 720)
         usb2Texture.setDefaultBufferSize(1280, 720)
 
+        RemoteLogReporter.i("DualUsbCameraManager", "Starting discoveryHelper")
         discoveryHelper = CameraHelper().apply {
             setStateCallback(object : ICameraHelper.StateCallback {
                 override fun onAttach(device: UsbDevice) {
+                    RemoteLogReporter.i("DualUsbCameraManager", "onAttach: ${device.deviceName} class=${device.deviceClass}")
                     if (isUvcDevice(device)) {
                         attachDeviceToFreeSlot(device)
                     }
@@ -46,17 +48,20 @@ class DualUsbCameraManager(
                 override fun onDeviceClose(device: UsbDevice) {}
 
                 override fun onDetach(device: UsbDevice) {
+                    RemoteLogReporter.i("DualUsbCameraManager", "onDetach: ${device.deviceName}")
                     releaseSlotByDevice(device.deviceId)
                 }
 
                 override fun onCancel(device: UsbDevice) {
-                    Log.w("DualUsbCameraManager", "USB permission denied for ${device.deviceName}")
+                    RemoteLogReporter.w("DualUsbCameraManager", "USB permission denied for ${device.deviceName}")
                 }
             })
         }
 
         // Attach any UVC devices already plugged in at startup
-        discoveryHelper?.deviceList?.filter { isUvcDevice(it) }?.forEach { dev ->
+        val existing = discoveryHelper?.deviceList?.filter { isUvcDevice(it) } ?: emptyList()
+        RemoteLogReporter.i("DualUsbCameraManager", "Existing UVC devices: ${existing.size}")
+        existing.forEach { dev ->
             attachDeviceToFreeSlot(dev)
         }
     }
@@ -79,18 +84,22 @@ class DualUsbCameraManager(
             override fun onAttach(dev: UsbDevice) {}
 
             override fun onDeviceOpen(dev: UsbDevice, isFirstOpen: Boolean) {
+                RemoteLogReporter.i("DualUsbCameraManager", "Slot $freeIdx onDeviceOpen ${dev.deviceName}")
                 if (dev.deviceId == device.deviceId) {
                     helper.openCamera()
                 }
             }
 
             override fun onCameraOpen(dev: UsbDevice) {
+                RemoteLogReporter.i("DualUsbCameraManager", "Slot $freeIdx onCameraOpen ${dev.deviceName}")
                 if (dev.deviceId == device.deviceId) {
                     val mjpegSize = helper.supportedSizeList
                         ?.firstOrNull { it.width == 1280 && it.height == 720 && it.type == UVCCamera.UVC_VS_FRAME_MJPEG }
                         ?: helper.supportedSizeList?.firstOrNull { it.width == 1280 && it.height == 720 }
+                        ?: helper.supportedSizeList?.firstOrNull()
                     if (mjpegSize != null) {
                         helper.previewSize = mjpegSize
+                        RemoteLogReporter.i("DualUsbCameraManager", "Slot $freeIdx size=${mjpegSize.width}x${mjpegSize.height}")
                     }
                     helper.addSurface(surface, false)
                     helper.startPreview()
