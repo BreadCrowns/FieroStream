@@ -41,6 +41,9 @@ class GlCompositor(
     private var pbufferSurface: EGLSurface = EGL14.EGL_NO_SURFACE
     private var previewEglSurface: EGLSurface = EGL14.EGL_NO_SURFACE
     private var encoderEglSurface: EGLSurface = EGL14.EGL_NO_SURFACE
+    private var pendingPreviewSurface: Surface? = null
+    private var pendingEncoderSurface: Surface? = null
+    private var eglInitialized = false
 
     private var programId = 0
     private var aPositionLoc = 0
@@ -78,6 +81,9 @@ class GlCompositor(
     fun start(onSurfacesReady: (phone: SurfaceTexture, usb1: SurfaceTexture, usb2: SurfaceTexture, overlaySurface: Surface) -> Unit) {
         handler.post {
             initEgl()
+            eglInitialized = true
+            pendingEncoderSurface?.let { attachEncoderSurface(it) }
+            pendingPreviewSurface?.let { attachPreviewSurface(it) }
             initGlProgram()
             initTextures()
             running.set(true)
@@ -97,27 +103,41 @@ class GlCompositor(
 
     fun setPreviewSurface(surface: Surface?) {
         handler.post {
-            if (previewEglSurface != EGL14.EGL_NO_SURFACE) {
-                EGL14.eglDestroySurface(eglDisplay, previewEglSurface)
-                previewEglSurface = EGL14.EGL_NO_SURFACE
-            }
-            if (surface != null && surface.isValid) {
-                val attribs = intArrayOf(EGL14.EGL_NONE)
-                previewEglSurface = EGL14.eglCreateWindowSurface(eglDisplay, eglConfig, surface, attribs, 0)
+            pendingPreviewSurface = surface
+            if (eglInitialized) {
+                attachPreviewSurface(surface)
             }
         }
     }
 
     fun setEncoderSurface(surface: Surface?) {
         handler.post {
-            if (encoderEglSurface != EGL14.EGL_NO_SURFACE) {
-                EGL14.eglDestroySurface(eglDisplay, encoderEglSurface)
-                encoderEglSurface = EGL14.EGL_NO_SURFACE
+            pendingEncoderSurface = surface
+            if (eglInitialized) {
+                attachEncoderSurface(surface)
             }
-            if (surface != null && surface.isValid) {
-                val attribs = intArrayOf(EGL14.EGL_NONE)
-                encoderEglSurface = EGL14.eglCreateWindowSurface(eglDisplay, eglConfig, surface, attribs, 0)
-            }
+        }
+    }
+
+    private fun attachPreviewSurface(surface: Surface?) {
+        if (previewEglSurface != EGL14.EGL_NO_SURFACE) {
+            EGL14.eglDestroySurface(eglDisplay, previewEglSurface)
+            previewEglSurface = EGL14.EGL_NO_SURFACE
+        }
+        if (surface != null && surface.isValid) {
+            val attribs = intArrayOf(EGL14.EGL_NONE)
+            previewEglSurface = EGL14.eglCreateWindowSurface(eglDisplay, eglConfig, surface, attribs, 0)
+        }
+    }
+
+    private fun attachEncoderSurface(surface: Surface?) {
+        if (encoderEglSurface != EGL14.EGL_NO_SURFACE) {
+            EGL14.eglDestroySurface(eglDisplay, encoderEglSurface)
+            encoderEglSurface = EGL14.EGL_NO_SURFACE
+        }
+        if (surface != null && surface.isValid) {
+            val attribs = intArrayOf(EGL14.EGL_NONE)
+            encoderEglSurface = EGL14.eglCreateWindowSurface(eglDisplay, eglConfig, surface, attribs, 0)
         }
     }
 

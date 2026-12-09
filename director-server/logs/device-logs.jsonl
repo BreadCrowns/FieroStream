@@ -1,2 +1,11 @@
 {"ts":1796793054943,"iso":"2026-12-09T05:10:54.943Z","level":"INFO","tag":"MainActivity","message":"Manual test ping from Pixel 10 Pro XL","device":"Google Pixel 10 Pro XL (SDK 37)"}
 {"ts":1796793056400,"iso":"2026-12-09T05:10:56.400Z","level":"INFO","tag":"MainActivity","message":"Manual test ping from Pixel 10 Pro XL","device":"Google Pixel 10 Pro XL (SDK 37)"}
+{"ts":1796793497624,"iso":"2026-12-09T05:18:17.624Z","level":"INFO","tag":"MainActivity","message":"App launched (v0.1.4)","device":"Google Pixel 10 Pro XL (SDK 37)"}
+{"ts":1796793497840,"iso":"2026-12-09T05:18:17.840Z","level":"INFO","tag":"MainActivity","message":"Permissions result: cam=true mic=true","device":"Google Pixel 10 Pro XL (SDK 37)"}
+{"ts":1796793506800,"iso":"2026-12-09T05:18:26.800Z","level":"STEP","tag":"FieroStreamService","message":"1. onCreate started","device":"Google Pixel 10 Pro XL (SDK 37)"}
+{"ts":1796793506941,"iso":"2026-12-09T05:18:26.941Z","level":"STEP","tag":"FieroStreamService","message":"2. startForeground ok","device":"Google Pixel 10 Pro XL (SDK 37)"}
+{"ts":1796793506971,"iso":"2026-12-09T05:18:26.971Z","level":"STEP","tag":"FieroStreamService","message":"3. starting encoders","device":"Google Pixel 10 Pro XL (SDK 37)"}
+{"ts":1796793507238,"iso":"2026-12-09T05:18:27.238Z","level":"STEP","tag":"FieroStreamService","message":"4. encoders started, starting compositor","device":"Google Pixel 10 Pro XL (SDK 37)"}
+{"ts":1796793507336,"iso":"2026-12-09T05:18:27.336Z","level":"STEP","tag":"FieroStreamService","message":"8. starting audioMixer","device":"Google Pixel 10 Pro XL (SDK 37)"}
+{"ts":1796793507598,"iso":"2026-12-09T05:18:27.598Z","level":"STEP","tag":"FieroStreamService","message":"9. audioMixer started","device":"Google Pixel 10 Pro XL (SDK 37)"}
+{"ts":1796793507615,"iso":"2026-12-09T05:18:27.615Z","level":"STEP","tag":"FieroStreamService","message":"10. onCreate complete","device":"Google Pixel 10 Pro XL (SDK 37)"}
