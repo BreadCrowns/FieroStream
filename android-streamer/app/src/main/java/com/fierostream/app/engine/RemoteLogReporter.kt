@@ -53,6 +53,14 @@ object RemoteLogReporter {
         enqueue("INFO", tag, msg)
     }
 
+    fun step(tag: String, msg: String) {
+        Log.i(tag, msg)
+        enqueue("STEP", tag, msg)
+        val t = Thread { flush() }
+        t.start()
+        runCatching { t.join(800) }
+    }
+
     fun w(tag: String, msg: String, tr: Throwable? = null) {
         Log.w(tag, msg, tr)
         val full = if (tr != null) "$msg\n${tr.stackTraceToString()}" else msg

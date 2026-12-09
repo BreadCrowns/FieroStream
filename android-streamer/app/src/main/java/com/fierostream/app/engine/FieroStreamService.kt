@@ -66,8 +66,9 @@ class FieroStreamService : Service() {
 
     override fun onCreate() {
         super.onCreate()
-        RemoteLogReporter.i("FieroStreamService", "onCreate starting")
+        RemoteLogReporter.step("FieroStreamService", "1. onCreate started")
         startForegroundNotification()
+        RemoteLogReporter.step("FieroStreamService", "2. startForeground ok")
         acquireWakeLock()
 
         val cfg = _state.value.config
@@ -124,26 +125,34 @@ class FieroStreamService : Service() {
             onCommand = { cmd -> handleDirectorCommand(cmd) }
         )
 
+        RemoteLogReporter.step("FieroStreamService", "3. starting encoders")
         val encoderSurface = rtmpStreamer.startEncoders(cfg.width, cfg.height, cfg.fps, cfg.targetBitrateKbps)
+        RemoteLogReporter.step("FieroStreamService", "4. encoders started, starting compositor")
         compositor.setEncoderSurface(encoderSurface)
         compositor.start { phoneSt, usb1St, usb2St, overlaySurf ->
+            RemoteLogReporter.step("FieroStreamService", "5. compositor surfaces ready")
             usb1SurfaceTex = usb1St
             usb2SurfaceTex = usb2St
             runCatching { phoneCam.start(phoneSt, _state.value.stats.phoneLens) }
                 .onFailure { RemoteLogReporter.e("FieroStreamService", "PhoneCam failed", it) }
+            RemoteLogReporter.step("FieroStreamService", "6. phoneCam started")
             runCatching { overlayRenderer.start(overlaySurf, _state.value.overlay.url) }
                 .onFailure { RemoteLogReporter.e("FieroStreamService", "Overlay failed", it) }
+            RemoteLogReporter.step("FieroStreamService", "7. overlay started")
         }
 
         try {
+            RemoteLogReporter.step("FieroStreamService", "8. starting audioMixer")
             audioMixer.start { pcm, len ->
                 rtmpStreamer.feedAudioPcm(pcm, len)
             }
+            RemoteLogReporter.step("FieroStreamService", "9. audioMixer started")
         } catch (t: Throwable) {
             RemoteLogReporter.e("FieroStreamService", "AudioMixer start failed", t)
         }
 
         startTelemetryLoop()
+        RemoteLogReporter.step("FieroStreamService", "10. onCreate complete")
     }
 
     fun enableUsbCameras() {
