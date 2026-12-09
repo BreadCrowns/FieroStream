@@ -20,6 +20,7 @@ class DualUsbCameraManager(
     private data class UsbSlot(
         val deviceId: Int,
         val helper: ICameraHelper,
+        val surfaceTexture: SurfaceTexture,
         val surface: Surface
     )
 
@@ -93,16 +94,31 @@ class DualUsbCameraManager(
             override fun onCameraOpen(dev: UsbDevice) {
                 RemoteLogReporter.i("DualUsbCameraManager", "Slot $freeIdx onCameraOpen ${dev.deviceName}")
                 if (dev.deviceId == device.deviceId) {
-                    val mjpegSize = helper.supportedSizeList
-                        ?.firstOrNull { it.width == 1280 && it.height == 720 && it.type == UVCCamera.UVC_VS_FRAME_MJPEG }
-                        ?: helper.supportedSizeList?.firstOrNull { it.width == 1280 && it.height == 720 }
-                        ?: helper.supportedSizeList?.firstOrNull()
+                    val sizes = helper.supportedSizeList ?: emptyList()
+                    RemoteLogReporter.i(
+                        "DualUsbCameraManager",
+                        "Slot $freeIdx sizes: " + sizes.take(8).joinToString { "${it.width}x${it.height}(t=${it.type})" }
+                    )
+                    val mjpegSize = sizes.firstOrNull {
+                        it.width == 1280 && it.height == 720 && it.type == UVCCamera.UVC_VS_FRAME_MJPEG
+                    } ?: sizes.firstOrNull {
+                        it.width == 640 && it.height == 480 && it.type == UVCCamera.UVC_VS_FRAME_MJPEG
+                    } ?: sizes.firstOrNull {
+                        it.type == UVCCamera.UVC_VS_FRAME_MJPEG
+                    } ?: sizes.firstOrNull { it.width == 1280 && it.height == 720 }
+                        ?: sizes.firstOrNull()
+
                     if (mjpegSize != null) {
+                        st.setDefaultBufferSize(mjpegSize.width, mjpegSize.height)
                         helper.previewSize = mjpegSize
-                        RemoteLogReporter.i("DualUsbCameraManager", "Slot $freeIdx size=${mjpegSize.width}x${mjpegSize.height}")
+                        RemoteLogReporter.i(
+                            "DualUsbCameraManager",
+                            "Slot $freeIdx picked ${mjpegSize.width}x${mjpegSize.height} type=${mjpegSize.type}"
+                        )
                     }
-                    helper.addSurface(surface, false)
+                    helper.addSurface(st, false)
                     helper.startPreview()
+                    RemoteLogReporter.i("DualUsbCameraManager", "Slot $freeIdx startPreview called, opened=${helper.isCameraOpened}")
                     notifyStatus()
                 }
             }
@@ -127,7 +143,7 @@ class DualUsbCameraManager(
             }
         })
 
-        slots[freeIdx] = UsbSlot(device.deviceId, helper, surface)
+        slots[freeIdx] = UsbSlot(device.deviceId, helper, st, surface)
         helper.selectDevice(device)
     }
 
@@ -137,7 +153,7 @@ class DualUsbCameraManager(
             val slot = slots[idx]
             slots[idx] = null
             try {
-                slot?.helper?.removeSurface(slot.surface)
+                slot?.helper?.removeSurface(slot.surfaceTexture)
                 slot?.helper?.closeCamera()
                 slot?.helper?.release()
                 slot?.surface?.release()
@@ -164,7 +180,7 @@ class DualUsbCameraManager(
             val slot = slots[i]
             slots[i] = null
             try {
-                slot?.helper?.removeSurface(slot.surface)
+                slot?.helper?.removeSurface(slot.surfaceTexture)
                 slot?.helper?.closeCamera()
                 slot?.helper?.release()
                 slot?.surface?.release()

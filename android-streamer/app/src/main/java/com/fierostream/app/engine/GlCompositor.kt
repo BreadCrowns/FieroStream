@@ -59,6 +59,8 @@ class GlCompositor(
     private val texMatrices = Array(4) { FloatArray(16).also { Matrix.setIdentityM(it, 0) } }
     private val srcWidths = intArrayOf(1280, 1280, 1280, width)
     private val srcHeights = intArrayOf(720, 720, 720, height)
+    private var activeViewportW = width
+    private var activeViewportH = height
 
     private val stateRef = AtomicReference(AppStreamState())
     private val running = AtomicBoolean(false)
@@ -192,6 +194,8 @@ class GlCompositor(
 
         if (encoderEglSurface != EGL14.EGL_NO_SURFACE) {
             if (EGL14.eglMakeCurrent(eglDisplay, encoderEglSurface, encoderEglSurface, eglContext)) {
+                activeViewportW = width
+                activeViewportH = height
                 GLES20.glViewport(0, 0, width, height)
                 drawScene(state)
                 EGLExt.eglPresentationTimeANDROID(eglDisplay, encoderEglSurface, ptsNs)
@@ -210,7 +214,9 @@ class GlCompositor(
                 val hArr = IntArray(1)
                 EGL14.eglQuerySurface(eglDisplay, previewEglSurface, EGL14.EGL_WIDTH, wArr, 0)
                 EGL14.eglQuerySurface(eglDisplay, previewEglSurface, EGL14.EGL_HEIGHT, hArr, 0)
-                GLES20.glViewport(0, 0, wArr[0].coerceAtLeast(1), hArr[0].coerceAtLeast(1))
+                activeViewportW = wArr[0].coerceAtLeast(1)
+                activeViewportH = hArr[0].coerceAtLeast(1)
+                GLES20.glViewport(0, 0, activeViewportW, activeViewportH)
                 drawScene(state)
                 maybeCaptureSnapshot(wArr[0], hArr[0])
                 EGL14.eglSwapBuffers(eglDisplay, previewEglSurface)
@@ -283,8 +289,8 @@ class GlCompositor(
         val rawH = if (swapped) srcWidths[texSlot].toFloat() else srcHeights[texSlot].toFloat()
         val srcAspect = rawW / rawH
 
-        val boxW = ((right - left) * 0.5f) * width.toFloat()
-        val boxH = ((top - bottom) * 0.5f) * height.toFloat()
+        val boxW = ((right - left) * 0.5f) * activeViewportW.toFloat()
+        val boxH = ((top - bottom) * 0.5f) * activeViewportH.toFloat()
         val dstAspect = (boxW / boxH).coerceAtLeast(0.01f)
 
         var sx = (right - left) / 2f
@@ -292,8 +298,10 @@ class GlCompositor(
         val tx = (left + right) / 2f
         val ty = (bottom + top) / 2f
 
-        var uvScaleX = 1f
-        var uvScaleY = 1f
+        val scX = (((left + 1f) * 0.5f) * activeViewportW).toInt().coerceIn(0, activeViewportW)
+        val scY = (((bottom + 1f) * 0.5f) * activeViewportH).toInt().coerceIn(0, activeViewportH)
+        val scW = boxW.toInt().coerceAtLeast(1)
+        val scH = boxH.toInt().coerceAtLeast(1)
 
         if (scaleMode == ScaleMode.FIT) {
             if (srcAspect > dstAspect) {
@@ -302,13 +310,16 @@ class GlCompositor(
                 sx *= (srcAspect / dstAspect)
             }
         } else {
-            // ScaleMode.FILL: center-crop UVs so video never distorts
+            // ScaleMode.FILL: scale quad UP cleanly and clip to box with GL_SCISSOR_TEST (zero distortion)
             if (srcAspect > dstAspect) {
-                uvScaleX = dstAspect / srcAspect
+                sx *= (srcAspect / dstAspect)
             } else {
-                uvScaleY = srcAspect / dstAspect
+                sy *= (dstAspect / srcAspect)
             }
         }
+
+        GLES20.glEnable(GLES20.GL_SCISSOR_TEST)
+        GLES20.glScissor(scX, scY, scW, scH)
 
         val mvp = FloatArray(16)
         Matrix.setIdentityM(mvp, 0)
@@ -322,9 +333,13 @@ class GlCompositor(
         if (rotDeg != 0) {
             Matrix.rotateM(uvOp, 0, -rotDeg.toFloat(), 0f, 0f, 1f)
         }
-        val uvSwapped = (rotDeg % 180) != 0
-        val fx = (if (transform?.flipH == true) -1f else 1f) * (if (uvSwapped) uvScaleY else uvScaleX)
-        val fy = (if (transform?.flipV == true) -1f else 1f) * (if (uvSwapped) uvScaleX else uvScaleY)
+        val fx = if (transform?.flipH == true) -1f else 1f
+        val fy = if (transform?.flipV == true) -1f else 1f
+        if (fx != 1f || fy != 1f) {
+            Matrix.scaleM(uvOp, 0, fx, fy, 1f)
+        }
+        Matrix.translateM(uvOp, 0, -0.5f, -0.5f, 0f)
+        Matrix.multiplyMM(finalTexMat, 0, texMatrices[texSlot], 0, uvOp, 0)
         Matrix.scaleM(uvOp, 0, fx, fy, 1f)
         Matrix.translateM(uvOp, 0, -0.5f, -0.5f, 0f)
         Matrix.multiplyMM(finalTexMat, 0, texMatrices[texSlot], 0, uvOp, 0)
@@ -345,6 +360,7 @@ class GlCompositor(
         GLES20.glVertexAttribPointer(aTexCoordLoc, 2, GLES20.GL_FLOAT, false, 16, quadVertices)
 
         GLES20.glDrawArrays(GLES20.GL_TRIANGLE_STRIP, 0, 4)
+        GLES20.glDisable(GLES20.GL_SCISSOR_TEST)
     }
 
     private fun maybeCaptureSnapshot(surfW: Int, surfH: Int) {

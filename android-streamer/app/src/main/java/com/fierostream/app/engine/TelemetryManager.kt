@@ -285,16 +285,21 @@ class TelemetryManager(
                     .post(bodyStr.toRequestBody("application/json; charset=utf-8".toMediaType()))
                     .build()
                 httpClient.newCall(req).execute().use { resp ->
+                    val respText = runCatching { resp.body?.string()?.take(120) }.getOrNull() ?: ""
                     if (resp.isSuccessful) {
                         packetsSent++
                         status = "OK (${resp.code})"
+                        if (packetsSent == 1 || packetsSent % 10 == 0) {
+                            RemoteLogReporter.i("TelemetryManager", "CF Worker OK (${resp.code}) sent=$packetsSent events=${arr.length()} $respText")
+                        }
                     } else {
                         status = "ERR ${resp.code}"
+                        RemoteLogReporter.w("TelemetryManager", "CF Worker ERR ${resp.code}: $respText")
                     }
                 }
             } catch (e: Exception) {
                 status = "NET ERR"
-                Log.w("TelemetryManager", "Worker POST failed: ${e.message}")
+                RemoteLogReporter.w("TelemetryManager", "Worker POST failed: ${e.message}")
             }
             emitUpdate()
         }

@@ -38,7 +38,7 @@ enum class McuInputSource {
 
 data class TelemetryConfig(
     val enabled: Boolean = false,
-    val cloudflareWorkerUrl: String = "",
+    val cloudflareWorkerUrl: String = "https://race-telemetry-worker.bazarkoj.workers.dev/",
     val deviceId: String = "fiero-pixel10",
     val broadcastIntervalMs: Long = 1000L,
     val logToFile: Boolean = true,

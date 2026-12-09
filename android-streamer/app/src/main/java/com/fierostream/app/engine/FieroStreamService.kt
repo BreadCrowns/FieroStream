@@ -179,6 +179,10 @@ class FieroStreamService : Service() {
         compositor.setPreviewSurface(surface)
     }
 
+    fun attachOverlayWebView(webView: android.webkit.WebView?) {
+        overlayRenderer.attachWebView(webView)
+    }
+
     fun setLayout(preset: LayoutPreset) {
         updateState { it.copy(layout = preset) }
         directorClient.sendStateUpdate(_state.value)

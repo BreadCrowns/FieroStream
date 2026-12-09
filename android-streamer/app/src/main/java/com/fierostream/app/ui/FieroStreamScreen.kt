@@ -27,6 +27,7 @@ fun FieroStreamScreen(
     onEnableUsbCams: () -> Unit = {},
     onTestLogServer: () -> Unit = {},
     onSurfaceAvailable: (Surface?) -> Unit,
+    onOverlayWebViewReady: (android.webkit.WebView?) -> Unit = {},
     onLayoutSelected: (LayoutPreset) -> Unit,
     onToggleScaleMode: () -> Unit = {},
     onTogglePhoneLens: () -> Unit,
@@ -108,6 +109,32 @@ fun FieroStreamScreen(
                                 }
                             })
                         }
+                    }
+                )
+
+                // Transparent Window-hosted WebView for live HTML overlays (rendered in preview + RTMP)
+                AndroidView(
+                    modifier = Modifier.fillMaxSize(),
+                    factory = { ctx ->
+                        android.webkit.WebView(ctx).apply {
+                            setBackgroundColor(android.graphics.Color.TRANSPARENT)
+                            settings.javaScriptEnabled = true
+                            settings.domStorageEnabled = true
+                            settings.mediaPlaybackRequiresUserGesture = false
+                            webViewClient = android.webkit.WebViewClient()
+                            if (state.overlay.url.isNotBlank()) {
+                                loadUrl(state.overlay.url)
+                            }
+                            onOverlayWebViewReady(this)
+                        }
+                    },
+                    update = { wv ->
+                        wv.visibility = if (state.overlay.visible && state.overlay.url.isNotBlank()) {
+                            android.view.View.VISIBLE
+                        } else {
+                            android.view.View.INVISIBLE
+                        }
+                        wv.alpha = state.overlay.opacity
                     }
                 )
             }

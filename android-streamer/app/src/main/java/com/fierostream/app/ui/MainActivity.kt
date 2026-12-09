@@ -35,6 +35,7 @@ class MainActivity : ComponentActivity() {
 
     private var streamService by mutableStateOf<FieroStreamService?>(null)
     private var lastPreviewSurface: android.view.Surface? = null
+    private var lastOverlayWebView: android.webkit.WebView? = null
 
     private val serviceConnection = object : ServiceConnection {
         override fun onServiceConnected(name: ComponentName?, service: IBinder?) {
@@ -42,6 +43,7 @@ class MainActivity : ComponentActivity() {
             val svc = binder.getService()
             streamService = svc
             lastPreviewSurface?.let { svc.setPreviewSurface(it) }
+            lastOverlayWebView?.let { svc.attachOverlayWebView(it) }
         }
 
         override fun onServiceDisconnected(name: ComponentName?) {
@@ -156,6 +158,10 @@ class MainActivity : ComponentActivity() {
                     onSurfaceAvailable = { surf ->
                         lastPreviewSurface = surf
                         svc?.setPreviewSurface(surf)
+                    },
+                    onOverlayWebViewReady = { wv ->
+                        lastOverlayWebView = wv
+                        svc?.attachOverlayWebView(wv)
                     },
                     onLayoutSelected = { svc?.setLayout(it) },
                     onToggleScaleMode = {

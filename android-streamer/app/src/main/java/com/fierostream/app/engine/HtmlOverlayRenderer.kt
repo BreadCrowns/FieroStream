@@ -1,22 +1,17 @@
 package com.fierostream.app.engine
 
-import android.annotation.SuppressLint
 import android.content.Context
 import android.graphics.Color
 import android.graphics.PorterDuff
 import android.os.Handler
 import android.os.Looper
 import android.view.Surface
-import android.view.View
-import android.webkit.WebSettings
 import android.webkit.WebView
-import android.webkit.WebViewClient
 import org.json.JSONObject
 import java.util.concurrent.atomic.AtomicBoolean
 
 /**
- * Renders a transparent WebView directly onto a Surface via lockHardwareCanvas(),
- * avoiding VirtualDisplay/Presentation BadTokenException when running inside a Service.
+ * Composites an attached Window-hosted WebView onto the GL overlay Surface via lockHardwareCanvas().
  */
 class HtmlOverlayRenderer(
     private val context: Context,
@@ -24,44 +19,30 @@ class HtmlOverlayRenderer(
     private val height: Int = 1080
 ) {
     private val mainHandler = Handler(Looper.getMainLooper())
-    private var webView: WebView? = null
-    private var targetSurface: Surface? = null
+    @Volatile private var webView: WebView? = null
+    @Volatile private var targetSurface: Surface? = null
     private val running = AtomicBoolean(false)
+    private var pendingUrl: String = ""
 
-    @SuppressLint("SetJavaScriptEnabled")
     fun start(surface: Surface, initialUrl: String = "") {
         targetSurface = surface
+        pendingUrl = initialUrl
         running.set(true)
         mainHandler.post {
-            try {
-                val wv = WebView(context).apply {
-                    setBackgroundColor(Color.TRANSPARENT)
-                    settings.javaScriptEnabled = true
-                    settings.domStorageEnabled = true
-                    settings.cacheMode = WebSettings.LOAD_DEFAULT
-                    settings.mediaPlaybackRequiresUserGesture = false
-                    webViewClient = WebViewClient()
+            if (initialUrl.isNotBlank()) {
+                webView?.loadUrl(initialUrl)
+            }
+            scheduleDrawLoop()
+        }
+    }
 
-                    val wSpec = View.MeasureSpec.makeMeasureSpec(width, View.MeasureSpec.EXACTLY)
-                    val hSpec = View.MeasureSpec.makeMeasureSpec(height, View.MeasureSpec.EXACTLY)
-                    measure(wSpec, hSpec)
-                    layout(0, 0, width, height)
-
-                    if (initialUrl.isNotBlank()) {
-                        loadUrl(initialUrl)
-                    } else {
-                        loadDataWithBaseURL(
-                            null,
-                            "<html><body style='margin:0;background:transparent;'></body></html>",
-                            "text/html",
-                            "utf-8",
-                            null
-                        )
-                    }
+    fun attachWebView(wv: WebView?) {
+        webView = wv
+        if (wv != null && pendingUrl.isNotBlank()) {
+            mainHandler.post {
+                if (wv.url != pendingUrl) {
+                    wv.loadUrl(pendingUrl)
                 }
-                webView = wv
-                scheduleDrawLoop()
-            } catch (_: Exception) {
             }
         }
     }
@@ -78,11 +59,14 @@ class HtmlOverlayRenderer(
     private fun drawWebViewToSurface() {
         val surface = targetSurface ?: return
         val wv = webView ?: return
-        if (!surface.isValid) return
+        if (!surface.isValid || wv.width <= 0 || wv.height <= 0) return
         try {
             val canvas = surface.lockHardwareCanvas()
             try {
                 canvas.drawColor(Color.TRANSPARENT, PorterDuff.Mode.CLEAR)
+                val sx = width.toFloat() / wv.width.toFloat()
+                val sy = height.toFloat() / wv.height.toFloat()
+                canvas.scale(sx, sy)
                 wv.draw(canvas)
             } finally {
                 surface.unlockCanvasAndPost(canvas)
@@ -92,6 +76,7 @@ class HtmlOverlayRenderer(
     }
 
     fun loadUrl(url: String) {
+        pendingUrl = url
         mainHandler.post {
             val wv = webView ?: return@post
             if (url.isBlank()) {
@@ -103,6 +88,7 @@ class HtmlOverlayRenderer(
                     null
                 )
             } else {
+                RemoteLogReporter.i("HtmlOverlayRenderer", "Loading URL: $url")
                 wv.loadUrl(url)
             }
         }
@@ -127,7 +113,6 @@ class HtmlOverlayRenderer(
     fun release() {
         running.set(false)
         mainHandler.post {
-            webView?.destroy()
             webView = null
             targetSurface = null
         }
