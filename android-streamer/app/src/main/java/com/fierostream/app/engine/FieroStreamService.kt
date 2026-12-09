@@ -56,6 +56,14 @@ class FieroStreamService : Service() {
 
     override fun onBind(intent: Intent?): IBinder = binder
 
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        return START_NOT_STICKY
+    }
+
+    private var usb1SurfaceTex: android.graphics.SurfaceTexture? = null
+    private var usb2SurfaceTex: android.graphics.SurfaceTexture? = null
+    private var usbStarted = false
+
     override fun onCreate() {
         super.onCreate()
         RemoteLogReporter.i("FieroStreamService", "onCreate starting")
@@ -119,15 +127,10 @@ class FieroStreamService : Service() {
         val encoderSurface = rtmpStreamer.startEncoders(cfg.width, cfg.height, cfg.fps, cfg.targetBitrateKbps)
         compositor.setEncoderSurface(encoderSurface)
         compositor.start { phoneSt, usb1St, usb2St, overlaySurf ->
+            usb1SurfaceTex = usb1St
+            usb2SurfaceTex = usb2St
             runCatching { phoneCam.start(phoneSt, _state.value.stats.phoneLens) }
                 .onFailure { RemoteLogReporter.e("FieroStreamService", "PhoneCam failed", it) }
-            Handler(Looper.getMainLooper()).post {
-                try {
-                    usbCams.start(usb1St, usb2St)
-                } catch (t: Throwable) {
-                    RemoteLogReporter.e("FieroStreamService", "USB camera init failed", t)
-                }
-            }
             runCatching { overlayRenderer.start(overlaySurf, _state.value.overlay.url) }
                 .onFailure { RemoteLogReporter.e("FieroStreamService", "Overlay failed", it) }
         }
@@ -141,6 +144,21 @@ class FieroStreamService : Service() {
         }
 
         startTelemetryLoop()
+    }
+
+    fun enableUsbCameras() {
+        if (usbStarted) return
+        val u1 = usb1SurfaceTex ?: return
+        val u2 = usb2SurfaceTex ?: return
+        usbStarted = true
+        Handler(Looper.getMainLooper()).post {
+            try {
+                usbCams.start(u1, u2)
+            } catch (t: Throwable) {
+                usbStarted = false
+                RemoteLogReporter.e("FieroStreamService", "USB camera init failed", t)
+            }
+        }
     }
 
     fun setPreviewSurface(surface: Surface?) {

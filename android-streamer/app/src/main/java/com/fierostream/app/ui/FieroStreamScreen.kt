@@ -24,6 +24,7 @@ fun FieroStreamScreen(
     state: AppStreamState,
     engineRunning: Boolean = false,
     onStartEngine: () -> Unit = {},
+    onEnableUsbCams: () -> Unit = {},
     onTestLogServer: () -> Unit = {},
     onSurfaceAvailable: (Surface?) -> Unit,
     onLayoutSelected: (LayoutPreset) -> Unit,
@@ -127,6 +128,13 @@ fun FieroStreamScreen(
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Text("Start Camera & Audio Engine")
+                }
+            } else {
+                OutlinedButton(
+                    onClick = onEnableUsbCams,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text("Enable USB Cameras (UVC)")
                 }
             }
 

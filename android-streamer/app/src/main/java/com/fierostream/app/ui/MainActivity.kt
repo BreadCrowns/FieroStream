@@ -143,6 +143,7 @@ class MainActivity : ComponentActivity() {
                     state = state,
                     engineRunning = svc != null,
                     onStartEngine = { startAndBindService() },
+                    onEnableUsbCams = { svc?.enableUsbCameras() },
                     onTestLogServer = {
                         RemoteLogReporter.i("MainActivity", "Manual test ping from Pixel 10 Pro XL")
                         Thread { RemoteLogReporter.flush() }.start()
