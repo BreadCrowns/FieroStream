@@ -96,6 +96,7 @@ data class StreamStats(
     val batteryPct: Int = 100,
     val tempC: Float = 30.0f,
     val phoneLens: PhoneLens = PhoneLens.BACK,
+    val usbEnabled: Boolean = false,
     val usbCam1Connected: Boolean = false,
     val usbCam2Connected: Boolean = false,
     val radioActive: Boolean = false,

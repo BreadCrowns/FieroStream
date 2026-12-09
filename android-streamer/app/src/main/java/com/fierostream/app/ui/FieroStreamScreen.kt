@@ -118,18 +118,45 @@ fun FieroStreamScreen(
                     factory = { ctx ->
                         android.webkit.WebView(ctx).apply {
                             setBackgroundColor(android.graphics.Color.TRANSPARENT)
+                            setLayerType(android.view.View.LAYER_TYPE_HARDWARE, null)
                             settings.javaScriptEnabled = true
                             settings.domStorageEnabled = true
+                            settings.useWideViewPort = true
+                            settings.loadWithOverviewMode = true
+                            settings.mixedContentMode = android.webkit.WebSettings.MIXED_CONTENT_ALWAYS_ALLOW
                             settings.mediaPlaybackRequiresUserGesture = false
-                            webViewClient = android.webkit.WebViewClient()
+                            webViewClient = object : android.webkit.WebViewClient() {
+                                override fun onPageFinished(view: android.webkit.WebView?, url: String?) {
+                                    com.fierostream.app.engine.RemoteLogReporter.i("OverlayWebView", "Loaded: $url")
+                                }
+                                override fun onReceivedError(
+                                    view: android.webkit.WebView?,
+                                    request: android.webkit.WebResourceRequest?,
+                                    error: android.webkit.WebResourceError?
+                                ) {
+                                    if (request?.isForMainFrame == true) {
+                                        com.fierostream.app.engine.RemoteLogReporter.w(
+                                            "OverlayWebView",
+                                            "Load error ${error?.errorCode}: ${error?.description} (${request.url})"
+                                        )
+                                    }
+                                }
+                            }
                             if (state.overlay.url.isNotBlank()) {
+                                tag = state.overlay.url
                                 loadUrl(state.overlay.url)
                             }
                             onOverlayWebViewReady(this)
                         }
                     },
                     update = { wv ->
-                        wv.visibility = if (state.overlay.visible && state.overlay.url.isNotBlank()) {
+                        val url = state.overlay.url.trim()
+                        if (url.isNotBlank() && wv.tag != url) {
+                            wv.tag = url
+                            com.fierostream.app.engine.RemoteLogReporter.i("OverlayWebView", "Updating URL: $url")
+                            wv.loadUrl(url)
+                        }
+                        wv.visibility = if (state.overlay.visible && url.isNotBlank()) {
                             android.view.View.VISIBLE
                         } else {
                             android.view.View.INVISIBLE
@@ -161,11 +188,19 @@ fun FieroStreamScreen(
                     Text("Start Camera & Audio Engine")
                 }
             } else {
-                OutlinedButton(
+                Button(
                     onClick = onEnableUsbCams,
+                    enabled = !state.stats.usbEnabled,
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = if (state.stats.usbEnabled) Color(0xFF238636) else Color(0xFF21262D),
+                        disabledContainerColor = Color(0xFF238636).copy(alpha = 0.25f),
+                        disabledContentColor = Color(0xFF3FB950)
+                    ),
                     modifier = Modifier.fillMaxWidth()
                 ) {
-                    Text("Enable USB Cameras (UVC)")
+                    Text(
+                        if (state.stats.usbEnabled) "USB Cameras Enabled ✓" else "Enable USB Cameras (UVC)"
+                    )
                 }
             }
 

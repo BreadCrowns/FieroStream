@@ -165,11 +165,13 @@ class FieroStreamService : Service() {
         val u1 = usb1SurfaceTex ?: return
         val u2 = usb2SurfaceTex ?: return
         usbStarted = true
+        updateState { it.copy(stats = it.stats.copy(usbEnabled = true)) }
         Handler(Looper.getMainLooper()).post {
             try {
                 usbCams.start(u1, u2)
             } catch (t: Throwable) {
                 usbStarted = false
+                updateState { it.copy(stats = it.stats.copy(usbEnabled = false)) }
                 RemoteLogReporter.e("FieroStreamService", "USB camera init failed", t)
             }
         }
