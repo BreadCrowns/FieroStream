@@ -179,6 +179,15 @@
         <button onclick="sendCmd({ type: 'set_auto_director', manualLock: true })">Manual Lock</button>
       </div>
 
+      <label>Phone Camera Zoom (0.5× Ultrawide → 5× Telephoto)</label>
+      <div class="btn-row">
+        <button onclick="sendCmd({ type: 'set_phone_zoom', zoom: 0.5 })">0.5×</button>
+        <button onclick="sendCmd({ type: 'set_phone_zoom', zoom: 1.0 })">1×</button>
+        <button onclick="sendCmd({ type: 'set_phone_zoom', zoom: 2.0 })">2×</button>
+        <button onclick="sendCmd({ type: 'set_phone_zoom', zoom: 5.0 })">5×</button>
+        <button onclick="sendCmd({ type: 'toggle_phone_lens' })">Flip Front/Back</button>
+      </div>
+
       <label>Main Camera</label>
       <div class="btn-row">
         <button onclick="assignSlot('main', 'PHONE')">Phone Cam</button>

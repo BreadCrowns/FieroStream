@@ -88,7 +88,14 @@ class FieroStreamService : Service() {
 
         val cfg = _state.value.config
         compositor = GlCompositor(cfg.width, cfg.height, cfg.fps)
-        phoneCam = PhoneCameraSource(this)
+        phoneCam = PhoneCameraSource(this) { minZ, maxZ ->
+            updateState {
+                it.copy(
+                    phoneZoomRatio = it.phoneZoomRatio.coerceIn(minZ, maxZ),
+                    stats = it.stats.copy(minZoomRatio = minZ, maxZoomRatio = maxZ)
+                )
+            }
+        }
         usbCams = DualUsbCameraManager(this) { u1, u2 ->
             updateState {
                 it.copy(stats = it.stats.copy(usbCam1Connected = u1, usbCam2Connected = u2))
@@ -158,7 +165,7 @@ class FieroStreamService : Service() {
             RemoteLogReporter.step("FieroStreamService", "5. compositor surfaces ready")
             usb1SurfaceTex = usb1St
             usb2SurfaceTex = usb2St
-            runCatching { phoneCam.start(phoneSt, _state.value.stats.phoneLens) }
+            runCatching { phoneCam.start(phoneSt, _state.value.stats.phoneLens, _state.value.phoneZoomRatio) }
                 .onFailure { RemoteLogReporter.e("FieroStreamService", "PhoneCam failed", it) }
             RemoteLogReporter.step("FieroStreamService", "6. phoneCam started")
             runCatching { overlayRenderer.start(overlaySurfaces) }
@@ -269,6 +276,11 @@ class FieroStreamService : Service() {
         updateState { it.copy(stats = it.stats.copy(phoneLens = next)) }
     }
 
+    fun setPhoneZoom(ratio: Float) {
+        val applied = phoneCam.setZoomRatio(ratio)
+        updateState { it.copy(phoneZoomRatio = applied) }
+    }
+
     fun updateAudioConfig(cfg: AudioMixConfig) {
         audioMixer.updateConfig(cfg)
         updateState { it.copy(audio = cfg) }
@@ -341,6 +353,10 @@ class FieroStreamService : Service() {
                 _state.value.scenes.firstOrNull { it.name == targetName }?.let { selectScene(it.id) }
             }
             "toggle_phone_lens" -> togglePhoneLens()
+            "set_phone_zoom" -> {
+                val z = cmd.optDouble("zoom", 1.0).toFloat()
+                setPhoneZoom(z)
+            }
             "set_camera_transform" -> {
                 runCatching { CameraSourceId.valueOf(cmd.getString("cam")) }.onSuccess { cam ->
                     val rot = cmd.optInt("rotation", 0)
@@ -427,6 +443,7 @@ class FieroStreamService : Service() {
                 next.scenes != current.scenes ||
                 next.activeSceneId != current.activeSceneId ||
                 next.overlaysEnabled != current.overlaysEnabled ||
+                next.phoneZoomRatio != current.phoneZoomRatio ||
                 next.telemetry != current.telemetry ||
                 next.audio != current.audio
             ) {

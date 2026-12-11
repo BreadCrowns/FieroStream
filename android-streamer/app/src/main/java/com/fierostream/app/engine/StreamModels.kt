@@ -194,13 +194,16 @@ data class StreamStats(
     val isPlugged: Boolean = false,
     val chargeCurrentMa: Int = 0,
     val autoDirectorStatus: String = "OFF",
-    val curtainActive: Boolean = false
+    val curtainActive: Boolean = false,
+    val minZoomRatio: Float = 0.5f,
+    val maxZoomRatio: Float = 10.0f
 )
 
 data class AppStreamState(
     val scenes: List<StreamScene> = defaultScenes(),
     val activeSceneId: String = "scene_pip",
     val overlaysEnabled: Boolean = true,
+    val phoneZoomRatio: Float = 1.0f,
     val audio: AudioMixConfig = AudioMixConfig(),
     val telemetry: TelemetryConfig = TelemetryConfig(),
     val autoDirector: AutoDirectorConfig = AutoDirectorConfig(),

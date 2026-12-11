@@ -46,6 +46,7 @@ fun FieroStreamScreen(
     onAddScene: (StreamScene) -> Unit = {},
     onDeleteScene: (String) -> Unit = {},
     onTogglePhoneLens: () -> Unit,
+    onSetPhoneZoom: (Float) -> Unit = {},
     onRadioSourceSelected: (RadioInputSource) -> Unit,
     onToggleStream: () -> Unit,
     onToggleRecord: () -> Unit,
@@ -376,6 +377,31 @@ fun FieroStreamScreen(
                         modifier = Modifier.weight(1f)
                     )
                 }
+
+                // Phone Camera Lens / Zoom Presets (0.5x Ultrawide, 1x Main, 2x, 5x Telephoto) + Slider
+                Text(
+                    "Phone Zoom (${String.format("%.1f", state.phoneZoomRatio)}×)",
+                    color = Color(0xFF8B949E),
+                    fontSize = 11.sp
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    listOf(0.5f, 1.0f, 2.0f, 5.0f).forEach { z ->
+                        val enabled = z >= state.stats.minZoomRatio - 0.05f && z <= state.stats.maxZoomRatio + 0.05f
+                        FilterChip(
+                            selected = kotlin.math.abs(state.phoneZoomRatio - z) < 0.1f,
+                            enabled = enabled,
+                            onClick = { onSetPhoneZoom(z) },
+                            label = {
+                                Text(if (z < 1f) "${z}×" else "${z.toInt()}×", fontSize = 10.sp)
+                            }
+                        )
+                    }
+                }
+                Slider(
+                    value = state.phoneZoomRatio.coerceIn(state.stats.minZoomRatio, state.stats.maxZoomRatio),
+                    onValueChange = { onSetPhoneZoom(it) },
+                    valueRange = state.stats.minZoomRatio..state.stats.maxZoomRatio.coerceAtLeast(state.stats.minZoomRatio + 0.1f)
+                )
 
                 Text("Walkie Radio Audio", color = Color(0xFF8B949E), fontSize = 12.sp)
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {

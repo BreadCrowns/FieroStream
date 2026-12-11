@@ -192,6 +192,7 @@ class MainActivity : ComponentActivity() {
                     onAddScene = { svc?.addScene(it) },
                     onDeleteScene = { svc?.deleteScene(it) },
                     onTogglePhoneLens = { svc?.togglePhoneLens() },
+                    onSetPhoneZoom = { svc?.setPhoneZoom(it) },
                     onRadioSourceSelected = { src ->
                         svc?.updateAudioConfig(state.audio.copy(radioSource = src))
                     },

@@ -34,11 +34,13 @@ class SettingsStore(context: Context) {
 
             val activeId = j.optString("activeSceneId", scenes.first().id)
             val overlaysEnabled = j.optBoolean("overlaysEnabled", true)
+            val phoneZoom = j.optDouble("phoneZoomRatio", 1.0).toFloat()
 
             AppStreamState(
                 scenes = scenes,
                 activeSceneId = if (scenes.any { it.id == activeId }) activeId else scenes.first().id,
                 overlaysEnabled = overlaysEnabled,
+                phoneZoomRatio = phoneZoom,
                 audio = AudioMixConfig(
                     radioSource = runCatching {
                         RadioInputSource.valueOf(audJ.optString("radioSource", "NONE"))
@@ -180,6 +182,7 @@ class SettingsStore(context: Context) {
                 put("scenes", scenesArr)
                 put("activeSceneId", state.activeSceneId)
                 put("overlaysEnabled", state.overlaysEnabled)
+                put("phoneZoomRatio", state.phoneZoomRatio.toDouble())
                 put("audio", JSONObject().apply {
                     put("radioSource", state.audio.radioSource.name)
                     put("radioGain", state.audio.radioGain.toDouble())
