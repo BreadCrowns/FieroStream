@@ -296,6 +296,14 @@ class FieroStreamService : Service() {
         }
     }
 
+    fun calibrateImu(mountFacing: String = "CAM_FORWARD") {
+        telemetryManager.calibrateImu(mountFacing) { cal ->
+            val next = _state.value.telemetry.copy(imuCalibration = cal)
+            updateTelemetryConfig(next)
+            RemoteLogReporter.i("FieroStreamService", "IMU calibrated ($mountFacing): up=(${cal.upX},${cal.upY},${cal.upZ})")
+        }
+    }
+
     fun updateStreamConfig(cfg: StreamConfig) {
         RemoteLogReporter.updateFromDirectorWs(cfg.directorWsUrl, cfg.directorRoom)
         updateState { it.copy(config = cfg) }

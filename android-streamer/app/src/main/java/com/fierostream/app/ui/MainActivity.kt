@@ -63,6 +63,7 @@ class MainActivity : ComponentActivity() {
             "MainActivity",
             "Permissions result: cam=${granted[Manifest.permission.CAMERA]} mic=${granted[Manifest.permission.RECORD_AUDIO]}"
         )
+        applyImmersiveFullscreen()
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -82,6 +83,11 @@ class MainActivity : ComponentActivity() {
         launchNormalUi()
     }
 
+    override fun onResume() {
+        super.onResume()
+        applyImmersiveFullscreen()
+    }
+
     override fun onWindowFocusChanged(hasFocus: Boolean) {
         super.onWindowFocusChanged(hasFocus)
         if (hasFocus) applyImmersiveFullscreen()
@@ -89,6 +95,11 @@ class MainActivity : ComponentActivity() {
 
     private fun applyImmersiveFullscreen() {
         WindowCompat.setDecorFitsSystemWindows(window, false)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            val lp = window.attributes
+            lp.layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+            window.attributes = lp
+        }
         val controller = WindowInsetsControllerCompat(window, window.decorView)
         controller.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
         controller.hide(WindowInsetsCompat.Type.systemBars())
@@ -210,6 +221,7 @@ class MainActivity : ComponentActivity() {
                         setScreenDim(active)
                         svc?.setCurtainActive(active)
                     },
+                    onCalibrateImu = { facing -> svc?.calibrateImu(facing) },
                     onSaveConfig = { cfg, overlayUrl, telCfg, adCfg, resCfg ->
                         svc?.updateStreamConfig(cfg)
                         val cur = state.activeScene

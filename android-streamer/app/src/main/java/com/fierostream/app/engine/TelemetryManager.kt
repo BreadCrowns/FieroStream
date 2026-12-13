@@ -75,6 +75,14 @@ class TelemetryManager(
     private var lastAccelNs = 0L
     private var lastGyroNs = 0L
 
+    @Volatile private var rawAx = 0f
+    @Volatile private var rawAy = 9.80665f
+    @Volatile private var rawAz = 0f
+    private val calibLock = Any()
+    private var calibSamples = mutableListOf<FloatArray>()
+    private var calibCallback: ((ImuCalibration) -> Unit)? = null
+    private var calibMountFacing = "CAM_FORWARD"
+
     @Volatile private var speedMph = 0f
     @Volatile private var lat = 0.0
     @Volatile private var lon = 0.0
@@ -99,6 +107,70 @@ class TelemetryManager(
         ) {
             mcuIngestor.start(cfg.mcuSource, cfg.mcuBtDeviceName, cfg.mcuBaudRate)
         }
+    }
+
+    /**
+     * Captures 15 accelerometer samples while car is parked on level ground and computes
+     * the 3D rotation basis from phone axes -> car axes (Lateral, Longitudinal, Vertical).
+     */
+    fun calibrateImu(mountFacing: String = "CAM_FORWARD", onComplete: (ImuCalibration) -> Unit) {
+        synchronized(calibLock) {
+            calibSamples.clear()
+            calibMountFacing = mountFacing
+            calibCallback = onComplete
+        }
+        if (!running.get()) {
+            sensorManager.getDefaultSensor(Sensor.TYPE_ACCELEROMETER)?.let {
+                sensorManager.registerListener(this, it, SensorManager.SENSOR_DELAY_GAME)
+            }
+        }
+    }
+
+    private fun finishCalibration(samples: List<FloatArray>, facing: String): ImuCalibration {
+        val n = samples.size.coerceAtLeast(1)
+        var gx = 0f; var gy = 0f; var gz = 0f
+        for (s in samples) { gx += s[0]; gy += s[1]; gz += s[2] }
+        gx /= n; gy /= n; gz /= n
+        val gLen = kotlin.math.sqrt(gx * gx + gy * gy + gz * gz).coerceAtLeast(0.1f)
+        val ux = gx / gLen; val uy = gy / gLen; val uz = gz / gLen
+
+        val (rfx, rfy, rfz) = when (facing) {
+            "SCREEN_FORWARD" -> Triple(0f, 0f, 1f)
+            "LEFT_SIDE" -> Triple(-1f, 0f, 0f)
+            "RIGHT_SIDE" -> Triple(1f, 0f, 0f)
+            else -> Triple(0f, 0f, -1f) // CAM_FORWARD
+        }
+        val dot = rfx * ux + rfy * uy + rfz * uz
+        var fx = rfx - dot * ux
+        var fy = rfy - dot * uy
+        var fz = rfz - dot * uz
+        var fLen = kotlin.math.sqrt(fx * fx + fy * fy + fz * fz)
+        if (fLen < 0.05f) {
+            // Fallback if phone is laid flat facing straight up/down
+            fx = 0f; fy = 1f; fz = 0f
+            val d2 = fx * ux + fy * uy + fz * uz
+            fx -= d2 * ux; fy -= d2 * uy; fz -= d2 * uz
+            fLen = kotlin.math.sqrt(fx * fx + fy * fy + fz * fz).coerceAtLeast(0.01f)
+        }
+        fx /= fLen; fy /= fLen; fz /= fLen
+
+        return ImuCalibration(
+            calibrated = true,
+            upX = ux, upY = uy, upZ = uz,
+            fwdX = fx, fwdY = fy, fwdZ = fz
+        )
+    }
+
+    private fun toCarFrame(vx: Float, vy: Float, vz: Float, cal: ImuCalibration): Triple<Float, Float, Float> {
+        if (!cal.calibrated) return Triple(vx, vy, vz)
+        // right = forward x up
+        val rx = cal.fwdY * cal.upZ - cal.fwdZ * cal.upY
+        val ry = cal.fwdZ * cal.upX - cal.fwdX * cal.upZ
+        val rz = cal.fwdX * cal.upY - cal.fwdY * cal.upX
+        val lat = vx * rx + vy * ry + vz * rz
+        val lon = vx * cal.fwdX + vy * cal.fwdY + vz * cal.fwdZ
+        val vert = vx * cal.upX + vy * cal.upY + vz * cal.upZ
+        return Triple(lat, lon, vert)
     }
 
     @SuppressLint("MissingPermission")
@@ -179,36 +251,71 @@ class TelemetryManager(
     }
 
     override fun onSensorChanged(event: SensorEvent) {
-        if (!running.get()) return
         val nowNs = System.currentTimeMillis() * 1_000_000L
+
+        if (event.sensor.type == Sensor.TYPE_ACCELEROMETER) {
+            rawAx = event.values[0]; rawAy = event.values[1]; rawAz = event.values[2]
+            var doneCal: Pair<ImuCalibration, ((ImuCalibration) -> Unit)>? = null
+            synchronized(calibLock) {
+                val cb = calibCallback
+                if (cb != null) {
+                    calibSamples.add(floatArrayOf(rawAx, rawAy, rawAz))
+                    if (calibSamples.size >= 15) {
+                        val cal = finishCalibration(calibSamples, calibMountFacing)
+                        calibSamples.clear()
+                        calibCallback = null
+                        doneCal = cal to cb
+                    }
+                }
+            }
+            doneCal?.let { (cal, cb) ->
+                if (!running.get()) sensorManager.unregisterListener(this)
+                cb(cal)
+            }
+        }
+
+        if (!running.get()) return
+        val cal = configRef.get().imuCalibration
 
         when (event.sensor.type) {
             Sensor.TYPE_ACCELEROMETER -> {
                 if (nowNs - lastAccelNs < 50_000_000L) return // ~20 Hz cap
                 lastAccelNs = nowNs
-                gLat = event.values[0] / 9.80665f
-                gLon = event.values[1] / 9.80665f
+                val (cx, cy, cz) = toCarFrame(event.values[0], event.values[1], event.values[2], cal)
+                gLat = cx / 9.80665f
+                gLon = cy / 9.80665f
                 val evt = JSONObject().apply {
                     put("name", "accelerometer")
                     put("time", nowNs)
                     put("values", JSONObject().apply {
-                        put("x", event.values[0].toDouble())
-                        put("y", event.values[1].toDouble())
-                        put("z", event.values[2].toDouble())
+                        put("x", cx.toDouble())
+                        put("y", cy.toDouble())
+                        put("z", cz.toDouble())
                     })
                 }
                 enqueueEvent(evt)
+                val linEvt = JSONObject().apply {
+                    put("name", "linear_acceleration")
+                    put("time", nowNs)
+                    put("values", JSONObject().apply {
+                        put("x", cx.toDouble())
+                        put("y", cy.toDouble())
+                        put("z", (cz - 9.80665f).toDouble())
+                    })
+                }
+                enqueueEvent(linEvt)
             }
             Sensor.TYPE_GYROSCOPE -> {
                 if (nowNs - lastGyroNs < 50_000_000L) return
                 lastGyroNs = nowNs
+                val (gx, gy, gz) = toCarFrame(event.values[0], event.values[1], event.values[2], cal)
                 val evt = JSONObject().apply {
                     put("name", "gyroscope")
                     put("time", nowNs)
                     put("values", JSONObject().apply {
-                        put("x", event.values[0].toDouble())
-                        put("y", event.values[1].toDouble())
-                        put("z", event.values[2].toDouble())
+                        put("x", gx.toDouble())
+                        put("y", gy.toDouble())
+                        put("z", gz.toDouble())
                     })
                 }
                 enqueueEvent(evt)

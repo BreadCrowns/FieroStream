@@ -74,7 +74,18 @@ class SettingsStore(context: Context) {
                     mcuSource = runCatching {
                         McuInputSource.valueOf(telJ.optString("mcuSource", "NONE"))
                     }.getOrDefault(McuInputSource.NONE),
-                    mcuBtDeviceName = telJ.optString("mcuBtDeviceName", "ESP32-Fiero")
+                    mcuBtDeviceName = telJ.optString("mcuBtDeviceName", "ESP32-Fiero"),
+                    imuCalibration = telJ.optJSONObject("imuCalibration")?.let { ic ->
+                        ImuCalibration(
+                            calibrated = ic.optBoolean("calibrated", false),
+                            upX = ic.optDouble("upX", 0.0).toFloat(),
+                            upY = ic.optDouble("upY", 1.0).toFloat(),
+                            upZ = ic.optDouble("upZ", 0.0).toFloat(),
+                            fwdX = ic.optDouble("fwdX", 0.0).toFloat(),
+                            fwdY = ic.optDouble("fwdY", 0.0).toFloat(),
+                            fwdZ = ic.optDouble("fwdZ", -1.0).toFloat()
+                        )
+                    } ?: ImuCalibration()
                 ),
                 config = StreamConfig(
                     rtmpUrl = cfgJ.optString("rtmpUrl", "rtmps://a.rtmps.youtube.com/live2/"),
@@ -210,6 +221,16 @@ class SettingsStore(context: Context) {
                     put("deviceId", state.telemetry.deviceId)
                     put("mcuSource", state.telemetry.mcuSource.name)
                     put("mcuBtDeviceName", state.telemetry.mcuBtDeviceName)
+                    put("imuCalibration", JSONObject().apply {
+                        val ic = state.telemetry.imuCalibration
+                        put("calibrated", ic.calibrated)
+                        put("upX", ic.upX.toDouble())
+                        put("upY", ic.upY.toDouble())
+                        put("upZ", ic.upZ.toDouble())
+                        put("fwdX", ic.fwdX.toDouble())
+                        put("fwdY", ic.fwdY.toDouble())
+                        put("fwdZ", ic.fwdZ.toDouble())
+                    })
                 })
                 put("config", JSONObject().apply {
                     put("rtmpUrl", state.config.rtmpUrl)

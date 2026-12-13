@@ -55,35 +55,42 @@ fun FieroStreamScreen(
     onUpdateAutoDirector: (AutoDirectorConfig) -> Unit = {},
     onResumeAutoDirector: () -> Unit = {},
     onSetCurtain: (Boolean) -> Unit = {},
+    onCalibrateImu: (String) -> Unit = {},
     onSaveConfig: (StreamConfig, String, TelemetryConfig, AutoDirectorConfig, ResilienceConfig) -> Unit,
     onConnectDirector: () -> Unit
 ) {
     var showSettings by remember { mutableStateOf(false) }
     var showChecklist by remember { mutableStateOf(false) }
+    var showImuCalib by remember { mutableStateOf(false) }
+    var localCurtainActive by remember { mutableStateOf(false) }
     var editingScene by remember { mutableStateOf(false) }
     var selectedLayerId by remember { mutableStateOf<String?>(null) }
     var sceneMenuExpanded by remember { mutableStateOf(false) }
     var lastTouchMs by remember { mutableLongStateOf(System.currentTimeMillis()) }
 
     val activeScene = state.activeScene
+    val isCurtainShown = localCurtainActive || state.stats.curtainActive
 
     // Auto-activate Track Curtain 15s after GO LIVE when enabled
     LaunchedEffect(state.stats.isStreaming, state.resilience.trackCurtainEnabled, lastTouchMs) {
         if (state.stats.isStreaming && state.resilience.trackCurtainEnabled && !editingScene) {
             kotlinx.coroutines.delay(15_000L)
+            localCurtainActive = true
             onSetCurtain(true)
-        } else if (!state.stats.isStreaming && state.stats.curtainActive) {
+        } else if (!state.stats.isStreaming && isCurtainShown) {
+            localCurtainActive = false
             onSetCurtain(false)
         }
     }
 
-    Box(modifier = Modifier.fillMaxSize()) {
+    Box(modifier = Modifier.fillMaxSize().background(Color(0xFF0D1117))) {
 
     Row(
         modifier = Modifier
             .fillMaxSize()
             .background(Color(0xFF0D1117))
-            .padding(10.dp),
+            .displayCutoutPadding()
+            .padding(horizontal = 16.dp, vertical = 10.dp),
         horizontalArrangement = Arrangement.spacedBy(10.dp)
     ) {
         // Left: Live 16:9 Composited Preview + Topmost HTML Overlays + Scene Editor Overlay
@@ -378,17 +385,18 @@ fun FieroStreamScreen(
                     )
                 }
 
-                // Phone Camera Lens / Zoom Presets (0.5x Ultrawide, 1x Main, 2x, 5x Telephoto) + Slider
-                Text(
-                    "Phone Zoom (${String.format("%.1f", state.phoneZoomRatio)}×)",
-                    color = Color(0xFF8B949E),
-                    fontSize = 11.sp
-                )
+                // Phone Camera Lens / Zoom Presets (0.5x Ultrawide, 1x Main, 2x, 5x Telephoto) + Granular <1x Slider
+                val zoomLabel = if (state.phoneZoomRatio < 1.0f) {
+                    String.format("%.2f×", state.phoneZoomRatio)
+                } else {
+                    String.format("%.1f×", state.phoneZoomRatio)
+                }
+                Text("Phone Zoom ($zoomLabel)", color = Color(0xFF8B949E), fontSize = 11.sp)
                 Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                     listOf(0.5f, 1.0f, 2.0f, 5.0f).forEach { z ->
                         val enabled = z >= state.stats.minZoomRatio - 0.05f && z <= state.stats.maxZoomRatio + 0.05f
                         FilterChip(
-                            selected = kotlin.math.abs(state.phoneZoomRatio - z) < 0.1f,
+                            selected = kotlin.math.abs(state.phoneZoomRatio - z) < 0.08f,
                             enabled = enabled,
                             onClick = { onSetPhoneZoom(z) },
                             label = {
@@ -397,10 +405,27 @@ fun FieroStreamScreen(
                         )
                     }
                 }
+                val minZ = state.stats.minZoomRatio.coerceAtLeast(0.1f)
+                val maxZ = state.stats.maxZoomRatio.coerceAtLeast(1.1f)
+                val splitPos = if (minZ < 1.0f) 0.35f else 0.0f
+                val sliderPos = if (state.phoneZoomRatio < 1.0f && minZ < 1.0f) {
+                    ((state.phoneZoomRatio - minZ) / (1.0f - minZ)).coerceIn(0f, 1f) * splitPos
+                } else {
+                    val norm = (kotlin.math.ln(state.phoneZoomRatio.coerceAtLeast(1.0f)) / kotlin.math.ln(maxZ)).coerceIn(0f, 1f)
+                    splitPos + norm * (1f - splitPos)
+                }
                 Slider(
-                    value = state.phoneZoomRatio.coerceIn(state.stats.minZoomRatio, state.stats.maxZoomRatio),
-                    onValueChange = { onSetPhoneZoom(it) },
-                    valueRange = state.stats.minZoomRatio..state.stats.maxZoomRatio.coerceAtLeast(state.stats.minZoomRatio + 0.1f)
+                    value = sliderPos,
+                    onValueChange = { p ->
+                        val targetZ = if (p < splitPos && minZ < 1.0f) {
+                            minZ + (p / splitPos) * (1.0f - minZ)
+                        } else {
+                            val norm = ((p - splitPos) / (1f - splitPos)).coerceIn(0f, 1f)
+                            kotlin.math.exp(norm * kotlin.math.ln(maxZ))
+                        }
+                        onSetPhoneZoom(targetZ)
+                    },
+                    valueRange = 0f..1f
                 )
 
                 Text("Walkie Radio Audio", color = Color(0xFF8B949E), fontSize = 12.sp)
@@ -430,6 +455,12 @@ fun FieroStreamScreen(
                             )
                         }
                     )
+                    OutlinedButton(onClick = { showImuCalib = true }) {
+                        Text(
+                            if (state.telemetry.imuCalibration.calibrated) "IMU Cal ✓" else "Calibrate IMU",
+                            fontSize = 11.sp
+                        )
+                    }
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     listOf(
@@ -455,7 +486,7 @@ fun FieroStreamScreen(
                         onClick = {
                             onUpdateAutoDirector(state.autoDirector.copy(enabled = !state.autoDirector.enabled, manualLock = false, overrideUntilMs = 0L))
                         },
-                        label = { Text("Auto: ${state.stats.autoDirectorStatus}", fontSize = 10.sp) },
+                        label = { Text("Auto-Dir: ${state.stats.autoDirectorStatus}", fontSize = 10.sp) },
                         modifier = Modifier.weight(1f)
                     )
                     if (state.stats.autoDirectorStatus.startsWith("PAUSED") || state.stats.autoDirectorStatus == "MANUAL") {
@@ -472,6 +503,7 @@ fun FieroStreamScreen(
                     OutlinedButton(
                         onClick = {
                             lastTouchMs = System.currentTimeMillis()
+                            localCurtainActive = true
                             onSetCurtain(true)
                         },
                         modifier = Modifier.weight(1f)
@@ -488,7 +520,7 @@ fun FieroStreamScreen(
     }
 
     // OLED-black Track Curtain (pauses preview GPU + dims screen; tap anywhere to wake)
-    if (state.stats.curtainActive) {
+    if (isCurtainShown) {
         Box(
             modifier = Modifier
                 .fillMaxSize()
@@ -498,6 +530,7 @@ fun FieroStreamScreen(
                     indication = null
                 ) {
                     lastTouchMs = System.currentTimeMillis()
+                    localCurtainActive = false
                     onSetCurtain(false)
                 },
             contentAlignment = Alignment.Center
@@ -510,7 +543,7 @@ fun FieroStreamScreen(
                     fontWeight = FontWeight.Bold
                 )
                 Text(
-                    "${state.stats.tempC.toInt()}°C (${state.stats.thermalLevel})  |  ${state.stats.batteryPct}% (${state.stats.chargeCurrentMa}mA)  |  Auto: ${state.stats.autoDirectorStatus}",
+                    "${state.stats.tempC.toInt()}°C (${state.stats.thermalLevel})  |  ${state.stats.batteryPct}% (${state.stats.chargeCurrentMa}mA)  |  Auto-Dir: ${state.stats.autoDirectorStatus}",
                     color = Color(0xFF484F58),
                     fontSize = 12.sp
                 )
@@ -519,6 +552,48 @@ fun FieroStreamScreen(
         }
     }
     } // outer Box
+
+    if (showImuCalib) {
+        var facing by remember { mutableStateOf("CAM_FORWARD") }
+        AlertDialog(
+            onDismissRequest = { showImuCalib = false },
+            title = { Text("Calibrate Car IMU") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        "Park on level ground, choose which way the phone faces, then tap Zero Level.",
+                        fontSize = 12.sp
+                    )
+                    Text(
+                        "Live Car G: Lat ${String.format("%.2f", state.stats.gForceLat)}G | Lon ${String.format("%.2f", state.stats.gForceLon)}G",
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = Color(0xFF58A6FF)
+                    )
+                    listOf(
+                        "CAM_FORWARD" to "Back Camera Faces Track",
+                        "SCREEN_FORWARD" to "Screen Faces Track (Rear-view)",
+                        "LEFT_SIDE" to "Left Edge Faces Track",
+                        "RIGHT_SIDE" to "Right Edge Faces Track"
+                    ).forEach { (key, label) ->
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            RadioButton(selected = facing == key, onClick = { facing = key })
+                            Text(label, fontSize = 12.sp)
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                Button(onClick = {
+                    onCalibrateImu(facing)
+                    showImuCalib = false
+                }) { Text("Zero Level") }
+            },
+            dismissButton = {
+                TextButton(onClick = { showImuCalib = false }) { Text("Close") }
+            }
+        )
+    }
 
     if (showChecklist) {
         PreFlightChecklistDialog(

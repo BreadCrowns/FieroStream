@@ -112,6 +112,16 @@ fun defaultScenes(): List<StreamScene> = listOf(
     )
 )
 
+data class ImuCalibration(
+    val calibrated: Boolean = false,
+    val upX: Float = 0f,
+    val upY: Float = 1f,
+    val upZ: Float = 0f,
+    val fwdX: Float = 0f,
+    val fwdY: Float = 0f,
+    val fwdZ: Float = -1f
+)
+
 data class TelemetryConfig(
     val enabled: Boolean = false,
     val cloudflareWorkerUrl: String = "https://race-telemetry-worker.bazarkoj.workers.dev/",
@@ -121,7 +131,8 @@ data class TelemetryConfig(
     val forwardToOverlay: Boolean = true,
     val mcuSource: McuInputSource = McuInputSource.NONE,
     val mcuBtDeviceName: String = "ESP32-Fiero",
-    val mcuBaudRate: Int = 115200
+    val mcuBaudRate: Int = 115200,
+    val imuCalibration: ImuCalibration = ImuCalibration()
 )
 
 data class AudioMixConfig(
