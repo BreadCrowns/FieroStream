@@ -293,7 +293,8 @@ fun FieroStreamScreen(
                         onClick = onEnableUsbCams,
                         enabled = !state.stats.usbEnabled,
                         colors = ButtonDefaults.buttonColors(
-                            containerColor = if (state.stats.usbEnabled) Color(0xFF238636) else Color(0xFF21262D),
+                            containerColor = if (state.stats.usbEnabled) Color(0xFF238636) else Color(0xFF30363D),
+                            contentColor = Color.White,
                             disabledContainerColor = Color(0xFF238636).copy(alpha = 0.25f),
                             disabledContentColor = Color(0xFF3FB950)
                         ),
